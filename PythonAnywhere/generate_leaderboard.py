@@ -24,7 +24,7 @@ with open(usernames_filepath, "r") as csvfile:
 	# Skip the header row if it exists
 	next(reader, None)
 	for row in reader:
-		user_id, username, _ = row  # Unpack the row, ignoring the 'locked' field
+		user_id, username, _, _ = row  # Unpack the row, ignoring the 'locked' and 'updatetime' fields
 		usernames[user_id] = username
 
 conn = sqlite3.connect(db_path)

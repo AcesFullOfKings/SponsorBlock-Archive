@@ -137,9 +137,6 @@
 <body>
 
 <div class="title-container">
-	<a href="https://sponsor.ajay.app/">
-		<img src="https://sponsor.ajay.app/LogoSponsorBlockSimple256px.png" alt="SponsorBlock Logo">
-	</a>
 	<h1>Public Files</h1>
 </div>
 
@@ -194,21 +191,22 @@
 		tr.appendChild(tdSize);
 
 		const tdLinks = document.createElement("td");
-		if (isViewable(file.filename)) {
-			const viewLink = document.createElement("a");
-			viewLink.className = "download-link";
-			viewLink.href = "/files/view/" + encodeURIComponent(file.filename);
-			viewLink.textContent = "View";
-			viewLink.target = "_blank";
-			tdLinks.appendChild(viewLink);
-			tdLinks.appendChild(document.createTextNode(" | "));
-		}
 		const dlLink = document.createElement("a");
 		dlLink.className = "download-link";
 		dlLink.href = "/files/download/" + encodeURIComponent(file.filename);
 		dlLink.textContent = "Download";
 		tdLinks.appendChild(dlLink);
 		tr.appendChild(tdLinks);
+
+		if (isViewable(file.filename)) {
+		    tdLinks.appendChild(document.createTextNode(" | "));
+			const viewLink = document.createElement("a");
+			viewLink.className = "download-link";
+			viewLink.href = "/files/view/" + encodeURIComponent(file.filename);
+			viewLink.textContent = "View";
+			viewLink.target = "_blank";
+			tdLinks.appendChild(viewLink);
+		}
 
 		return tr;
 	}

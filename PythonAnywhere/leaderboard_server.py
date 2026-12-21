@@ -7,10 +7,29 @@ import requests
 import threading
 
 from time        import sleep, localtime, time
-from bottle      import route, template, default_app, request, static_file, request, error, HTTPResponse, response
-from config      import data_path, home_folder, server_folder, auth_token, test_private_ID, beta_folder, pi_file_server_url, pi_auth_token
+from bottle      import route, template, default_app, request, static_file, request, error, HTTPResponse, response, hook, abort
+from config      import data_path, home_folder, server_folder, auth_token, test_private_ID, beta_folder, pi_file_server_url
 from datetime    import datetime
 from contextlib  import suppress
+
+
+# IP lists are kept out of the repo, in access_lists.json next to this file.
+# allowed_ips skip the blocks below. This lets my downvotes be posted from a blocked useragent.
+try:
+    with open(os.path.join(server_folder, "access_lists.json"), "r") as f:
+        _access_lists = json.load(f)
+except FileNotFoundError:
+    print("Warning: access_lists.json not found - no IPs will be allowed or blocked.")
+    _access_lists = {}
+
+ALLOWED_IPS = set(_access_lists.get("allowed_ips", []))
+BLOCKED_IPS = set(_access_lists.get("blocked_ips", []))
+
+BLOCKED_USER_AGENT_PATTERNS = [
+    # Supports exact strings and wildcard suffixes, e.g. "python-requests*"
+    # "python-requests*",
+]
+
 
 db_path = os.path.join(data_path, "userdata.sqlite3")
 downvotes_path = os.path.join(data_path, "faileddownvotes.sqlite3")
@@ -43,6 +62,8 @@ with open(VIPs_filepath, "r") as f:
 		VIPs.remove("userID")
 
 server_log_path = os.path.join(server_folder, "server_log.txt")
+
+
 
 def update_vips():
 	"""Periodically update the global VIPs set by reading from the VIP users file."""
@@ -96,6 +117,38 @@ def log(log_text):
 	print(f"{log_time} - {log_text}")
 	with open(server_log_path, "a", encoding="utf-8") as f:
 		f.write(log_time + " - " + log_text + "\n")
+
+log("Server started.")
+
+def is_ua_blocked(user_agent: str) -> bool:
+    """Return True if the user agent matches any entry in BLOCKED_USER_AGENT_PATTERNS.
+    Patterns ending in '*' are prefix matches; all others are exact matches.
+    Comparison is case-insensitive.
+    """
+    ua_lower = user_agent.lower()
+    for pattern in BLOCKED_USER_AGENT_PATTERNS:
+        if pattern.endswith("*"):
+            if ua_lower.startswith(pattern[:-1].lower()):
+                return True
+        else:
+            if ua_lower == pattern.lower():
+                return True
+    return False
+
+@hook('before_request')
+def triage():
+    forwarded_for = request.environ.get('HTTP_X_FORWARDED_FOR', '')
+    ip = forwarded_for.split(',')[0].strip() if forwarded_for else request.environ.get('REMOTE_ADDR', '')
+    user_agent = request.environ.get('HTTP_USER_AGENT', '')
+
+    if ip not in ALLOWED_IPS:
+        if ip in BLOCKED_IPS:
+            log(f"Triage: blocked IP {ip} — {user_agent} - {request.method} {request.path}")
+            abort(403, "Forbidden")
+
+        if is_ua_blocked(user_agent):
+            log(f"Triage: blocked user agent '{user_agent}' from {ip} — {request.method} {request.path}")
+            abort(403, "Forbidden")
 
 @route("/favicon.ico")
 def serve_favicon():
@@ -854,7 +907,7 @@ def archive_files_json():
 	try:
 		pi_response = requests.get(
 			f"{pi_file_server_url}/api/files",
-			headers={"Authorization": pi_auth_token},
+			headers={"Authorization": auth_token},
 			timeout=10
 		)
 	except requests.exceptions.ConnectionError:
@@ -879,7 +932,7 @@ def archive_download(filename):
 		pi_response = requests.get(
 			f"{pi_file_server_url}/api/download",
 			params={"file": filename},
-			headers={"Authorization": pi_auth_token},
+			headers={"Authorization": auth_token},
 			stream=True,
 			timeout=300
 		)
@@ -920,7 +973,7 @@ def files_list_json():
 	try:
 		pi_response = requests.get(
 			f"{pi_file_server_url}/api/public_files",
-			headers={"Authorization": pi_auth_token},
+			headers={"Authorization": auth_token},
 			timeout=10
 		)
 	except requests.exceptions.ConnectionError:
@@ -945,7 +998,10 @@ def files_download(filename):
 		pi_response = requests.get(
 			f"{pi_file_server_url}/api/download",
 			params={"file": filename},
-			headers={"Authorization": pi_auth_token},
+			headers={
+			    "Authorization": auth_token,
+    			"X-Forwarded-For": request.remote_addr,
+			},
 			stream=True,
 			timeout=300
 		)
@@ -981,7 +1037,10 @@ def files_view(filename):
 		pi_response = requests.get(
 			f"{pi_file_server_url}/api/download",
 			params={"file": filename, "inline": "1"},
-			headers={"Authorization": pi_auth_token},
+			headers={
+			    "Authorization": auth_token,
+    			"X-Forwarded-For": request.remote_addr,
+			},
 			stream=True,
 			timeout=300
 		)

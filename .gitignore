@@ -36,3 +36,4 @@ config_old.py
 # local-only scripts and data
 utilities/
 excluded_userIDs.txt
+access_lists.json

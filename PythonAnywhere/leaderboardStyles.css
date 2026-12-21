@@ -670,3 +670,8 @@ tr.light:nth-child(even){
     align-items: center;
     gap: 15px;
 }
+
+.leaderboard th {
+    position: sticky;
+    top: 0;
+}
