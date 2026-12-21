@@ -23,6 +23,10 @@ from pathlib import Path
 from typing import Dict
 import config
 
+# Keep lookup caches bounded. The input grows continuously, so retaining every
+# user and segment ID for the whole import eventually exhausts Pi memory.
+CACHE_BATCH_ROWS = 100_000
+
 
 def get_or_create_user_id(cursor: sqlite3.Cursor, user_long_id: str,
 						  user_cache: Dict[str, int]) -> int:
@@ -265,8 +269,8 @@ def process_csv_file(csv_path: str):
 		for conn in [static_conn, daily_conn]:
 			conn.execute("PRAGMA journal_mode = OFF")   # I don't need journalling: if the writes fail I can just re-run this script
 			conn.execute("PRAGMA synchronous = OFF")    # This is single threaded so no need for synchronous access
-			conn.execute("PRAGMA cache_size = -64000")  # 64MB cache
-			conn.execute("PRAGMA temp_store = MEMORY")  # Keep temp tables in memory
+			conn.execute("PRAGMA cache_size = -16000")  # 16MB cache per connection
+			conn.execute("PRAGMA temp_store = FILE")  # Avoid unbounded RAM pressure during large imports
 
 		# Prepare cursors
 		temp_cursor = temp_conn.cursor()
@@ -304,10 +308,12 @@ def process_csv_file(csv_path: str):
 		for row in temp_cursor:
 			row_count += 1
 
-			if row_count % 100000 == 0:
-				print(f"Committing batch at {row_count:,} rows...")
+			if row_count % CACHE_BATCH_ROWS == 0:
+				print(f"Committing batch at {row_count:,} rows; clearing lookup caches...")
 				static_conn.commit()
 				daily_conn.commit()
+				user_cache.clear()
+				segment_cache.clear()
 				static_conn.execute("BEGIN TRANSACTION")
 				daily_conn.execute("BEGIN TRANSACTION")
 

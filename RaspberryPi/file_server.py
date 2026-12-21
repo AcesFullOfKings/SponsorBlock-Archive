@@ -34,7 +34,7 @@ logger.setLevel(logging.INFO)
 _handler = logging.handlers.RotatingFileHandler(
     LOG_FILE,
     maxBytes=10 * 1024 * 1024,  # rotate at 10 MB
-    backupCount=5,               # keeps file_server.log.1 … .5
+    backupCount=10,               # keeps file_server.log.1 … .5
     encoding="utf-8",
 )
 _handler.setFormatter(logging.Formatter(

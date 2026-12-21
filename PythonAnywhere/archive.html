@@ -151,7 +151,7 @@
 				font-size: 13px;
 			}
 		}
-
+ 
 		/* Batch Download UI */
 		.batch-toolbar {
 			background: #1a1a2e;
@@ -251,6 +251,50 @@
 		tbody tr.selected:hover {
 			background-color: #222244;
 		}
+ 
+		/* Month tree for daily files */
+		tr.month-row td {
+			background-color: #181818;
+			font-weight: bold;
+		}
+		tr.month-row:hover td {
+			background-color: #2a2a2a;
+		}
+		.month-toggle {
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+			background: none;
+			border: none;
+			color: #ffffff;
+			font: inherit;
+			font-weight: bold;
+			cursor: pointer;
+			padding: 0;
+		}
+		.month-arrow {
+			display: inline-block;
+			width: 12px;
+			color: #b0bec5;
+			transition: transform 0.15s ease;
+		}
+		tr.month-row.expanded .month-arrow {
+			transform: rotate(90deg);
+		}
+		.month-count {
+			color: #888;
+			font-weight: normal;
+			font-size: 13px;
+		}
+		tr.day-row {
+			display: none;
+		}
+		tr.day-row.visible {
+			display: table-row;
+		}
+		tr.day-row td.day-name {
+			padding-left: 36px;
+		}
 		.progress-panel {
 			background: #1a1a2e;
 			border: 1px solid #333;
@@ -315,17 +359,17 @@
 	</style>
 </head>
 <body>
-
+ 
 <div class="title-container">
 	<a href="https://sponsor.ajay.app/">
 		<img src="https://sponsor.ajay.app/LogoSponsorBlockSimple256px.png" alt="SponsorBlock Logo">
 	</a>
 	<h1>SponsorBlock Archive</h1>
 </div>
-
+ 
 <div class="content">
 	<div id="error" class="error-banner"></div>
-
+ 
 	<!-- Batch download toolbar -->
 	<div id="batchToolbar" class="batch-toolbar">
 		<div class="toolbar-row">
@@ -355,7 +399,7 @@
 			</button>
 		</div>
 	</div>
-
+ 
 	<!-- Download progress panel -->
 	<div id="progressPanel" class="progress-panel">
 		<div class="progress-text">
@@ -371,12 +415,12 @@
 			<button id="btnCancel" class="btn btn-danger" onclick="cancelDownload()">Cancel</button>
 		</div>
 	</div>
-
+ 
 	<div id="loading" class="loading-container">
 		<div class="spinner"></div>
 		<p>Loading file list...</p>
 	</div>
-
+ 
 	<div id="sections" style="display: none;">
 		<!-- Explainer -->
 		<div class="section">
@@ -404,7 +448,7 @@
 				by SBServer (the SponsorBlock server). These are very large and are provided for completeness.
 			</p>
 		</div>
-
+ 
 		<!-- Static Database -->
 		<div class="section">
 			<h2>Static Database</h2>
@@ -426,7 +470,7 @@
 				<tbody id="staticBody"></tbody>
 			</table>
 		</div>
-
+ 
 		<!-- Daily Files -->
 		<div class="section">
 			<h2>Daily Files</h2>
@@ -448,7 +492,7 @@
 				<tbody id="dailyBody"></tbody>
 			</table>
 		</div>
-
+ 
 		<!-- Monthly Archives -->
 		<div class="section">
 			<h2>Monthly Archives</h2>
@@ -472,13 +516,13 @@
 		</div>
 	</div>
 </div>
-
+ 
 <script>
 	// Global state
 	let allFiles = { static: [], daily: [], monthly: [] };
 	let selectedFiles = new Set();
 	let downloadQueue = null;
-
+ 
 	function formatSize(bytes) {
 		const units = ["B", "KB", "MB", "GB", "TB"];
 		let i = 0;
@@ -489,11 +533,11 @@
 		}
 		return size.toFixed(1) + " " + units[i];
 	}
-
+ 
 	function buildRow(file) {
 		const tr = document.createElement("tr");
 		tr.dataset.filename = file.filename;
-
+ 
 		// Checkbox cell
 		const tdCheck = document.createElement("td");
 		tdCheck.className = "checkbox-cell";
@@ -512,17 +556,17 @@
 		});
 		tdCheck.appendChild(checkbox);
 		tr.appendChild(tdCheck);
-
+ 
 		const tdName = document.createElement("td");
 		tdName.textContent = file.filename;
 		tr.appendChild(tdName);
-
+ 
 		const tdSize = document.createElement("td");
 		tdSize.className = "size-cell";
 		tdSize.textContent = file.size_human;
-
+ 
 		tr.appendChild(tdSize);
-
+ 
 		const tdLink = document.createElement("td");
 		const a = document.createElement("a");
 		a.className = "download-link";
@@ -530,10 +574,10 @@
 		a.textContent = "Download";
 		tdLink.appendChild(a);
 		tr.appendChild(tdLink);
-
+ 
 		return tr;
 	}
-
+ 
 	function populateTable(bodyId, files) {
 		const tbody = document.getElementById(bodyId);
 		if (!files || files.length === 0) {
@@ -550,12 +594,118 @@
 			tbody.appendChild(buildRow(file));
 		}
 	}
-
+ 
+	// Daily files are grouped into collapsible months, keyed by "YYYY-MM"
+	const dailyMonths = new Map();
+ 
+	function buildMonthRow(month, files) {
+		const tr = document.createElement("tr");
+		tr.className = "month-row";
+		tr.dataset.month = month;
+ 
+		const tdCheck = document.createElement("td");
+		tdCheck.className = "checkbox-cell";
+		const checkbox = document.createElement("input");
+		checkbox.type = "checkbox";
+		checkbox.title = "Select all days in " + month;
+		checkbox.addEventListener("change", function() {
+			for (const f of files) {
+				if (this.checked) selectedFiles.add(f.filename);
+				else selectedFiles.delete(f.filename);
+			}
+			syncCheckboxes();
+			updateSelectionUI();
+		});
+		tdCheck.appendChild(checkbox);
+		tr.appendChild(tdCheck);
+ 
+		let totalBytes = 0;
+		for (const f of files) totalBytes += f.size_bytes;
+ 
+		const tdName = document.createElement("td");
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.className = "month-toggle";
+		toggle.setAttribute("aria-expanded", "false");
+		toggle.innerHTML = '<span class="month-arrow">&#9654;</span>';
+		toggle.appendChild(document.createTextNode(month));
+		const count = document.createElement("span");
+		count.className = "month-count";
+		count.textContent = files.length + " day" + (files.length !== 1 ? "s" : "");
+		toggle.appendChild(count);
+		toggle.addEventListener("click", function() {
+			toggleMonth(month);
+		});
+		tdName.appendChild(toggle);
+		tr.appendChild(tdName);
+ 
+		const tdSize = document.createElement("td");
+		tdSize.className = "size-cell";
+		tdSize.textContent = formatSize(totalBytes);
+		tr.appendChild(tdSize);
+ 
+		tr.appendChild(document.createElement("td"));
+ 
+		return { row: tr, checkbox: checkbox, toggle: toggle };
+	}
+ 
+	function toggleMonth(month) {
+		const group = dailyMonths.get(month);
+		if (!group) return;
+		const expanded = !group.row.classList.contains("expanded");
+		group.row.classList.toggle("expanded", expanded);
+		group.toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+		for (const dayRow of group.dayRows) {
+			dayRow.classList.toggle("visible", expanded);
+		}
+	}
+ 
+	function populateDailyTable(files) {
+		if (!files || files.length === 0) {
+			populateTable("dailyBody", files);
+			return;
+		}
+		const tbody = document.getElementById("dailyBody");
+ 
+		// Files arrive sorted newest-first, so months are created in that order too
+		const filesByMonth = new Map();
+		for (const file of files) {
+			const month = file.filename.substring(0, 7);
+			if (!filesByMonth.has(month)) filesByMonth.set(month, []);
+			filesByMonth.get(month).push(file);
+		}
+ 
+		for (const [month, monthFiles] of filesByMonth) {
+			const group = buildMonthRow(month, monthFiles);
+			group.files = monthFiles;
+			group.dayRows = [];
+			tbody.appendChild(group.row);
+ 
+			for (const file of monthFiles) {
+				const dayRow = buildRow(file);
+				dayRow.classList.add("day-row");
+				dayRow.children[1].classList.add("day-name");
+				group.dayRows.push(dayRow);
+				tbody.appendChild(dayRow);
+			}
+			dailyMonths.set(month, group);
+		}
+	}
+ 
+	function updateMonthCheckboxes() {
+		for (const group of dailyMonths.values()) {
+			const allSelected = group.files.every(f => selectedFiles.has(f.filename));
+			const someSelected = group.files.some(f => selectedFiles.has(f.filename));
+			group.checkbox.checked = allSelected;
+			group.checkbox.indeterminate = someSelected && !allSelected;
+		}
+	}
+ 
 	async function loadFiles() {
 		const loading = document.getElementById("loading");
 		const sections = document.getElementById("sections");
 		const errorBanner = document.getElementById("error");
-
+ 
 		try {
 			const response = await fetch("/archive/files.json");
 			if (!response.ok) {
@@ -563,18 +713,18 @@
 					? "The archive server is currently offline. Please try again later."
 					: "Failed to load file list (HTTP " + response.status + ")");
 			}
-
+ 
 			const data = await response.json();
-
+ 
 			const MIN_FILE_SIZE = 50 * 1024; // Filter out empty/corrupt files under 50KB
 			allFiles.static = data.static || [];
 			allFiles.daily = (data.daily || []).filter(f => f.size_bytes >= MIN_FILE_SIZE);
 			allFiles.monthly = data.monthly || [];
-
+ 
 			populateTable("staticBody", allFiles.static);
-			populateTable("dailyBody", allFiles.daily);
+			populateDailyTable(allFiles.daily);
 			populateTable("monthlyBody", allFiles.monthly);
-
+ 
 			// Set date range picker bounds from daily filenames
 			if (allFiles.daily.length > 0) {
 				// Daily files are sorted newest-first by the server
@@ -585,22 +735,22 @@
 				document.getElementById("dateTo").min = oldest;
 				document.getElementById("dateTo").max = newest;
 			}
-
+ 
 			loading.style.display = "none";
 			sections.style.display = "block";
 			document.getElementById("batchToolbar").classList.add("visible");
-
+ 
 		} catch (err) {
 			loading.style.display = "none";
 			errorBanner.textContent = err.message || "Failed to load file list. The archive server may be offline.";
 			errorBanner.style.display = "block";
 		}
 	}
-
+ 
 	// ============================================================
 	// Selection Management
 	// ============================================================
-
+ 
 	function findFileByName(filename) {
 		for (const type of ["static", "daily", "monthly"]) {
 			for (const f of allFiles[type]) {
@@ -609,7 +759,7 @@
 		}
 		return null;
 	}
-
+ 
 	function updateSelectionUI() {
 		const count = selectedFiles.size;
 		let totalBytes = 0;
@@ -620,18 +770,19 @@
 		const sizeText = totalBytes > 0 ? " (" + formatSize(totalBytes) + ")" : "";
 		document.getElementById("selectionSummary").textContent =
 			count + " file" + (count !== 1 ? "s" : "") + " selected" + sizeText;
-
+ 
 		const hasSelection = count > 0;
 		document.getElementById("btnDownloadBrowser").disabled = !hasSelection;
 		document.getElementById("btnGenerateScript").disabled = !hasSelection;
 		document.getElementById("btnGenerateUrlList").disabled = !hasSelection;
-
+ 
 		// Update header checkboxes
 		for (const type of ["static", "daily", "monthly"]) {
 			updateHeaderCheckbox(type);
 		}
+		updateMonthCheckboxes();
 	}
-
+ 
 	function updateHeaderCheckbox(type) {
 		const files = allFiles[type] || [];
 		if (files.length === 0) return;
@@ -646,9 +797,9 @@
 		headerCb.checked = allSelected;
 		headerCb.indeterminate = someSelected && !allSelected;
 	}
-
+ 
 	function syncCheckboxes() {
-		const checkboxes = document.querySelectorAll('tbody input[type="checkbox"]');
+		const checkboxes = document.querySelectorAll('tbody input[type="checkbox"][data-filename]');
 		for (const cb of checkboxes) {
 			const isSelected = selectedFiles.has(cb.dataset.filename);
 			cb.checked = isSelected;
@@ -656,20 +807,20 @@
 			if (tr) tr.classList.toggle("selected", isSelected);
 		}
 	}
-
+ 
 	function selectAll(type) {
 		const files = allFiles[type] || [];
 		for (const f of files) selectedFiles.add(f.filename);
 		syncCheckboxes();
 		updateSelectionUI();
 	}
-
+ 
 	function clearSelection() {
 		selectedFiles.clear();
 		syncCheckboxes();
 		updateSelectionUI();
 	}
-
+ 
 	function toggleTableSelectAll(headerCheckbox, type) {
 		const files = allFiles[type] || [];
 		if (headerCheckbox.checked) {
@@ -680,19 +831,19 @@
 		syncCheckboxes();
 		updateSelectionUI();
 	}
-
+ 
 	function selectDateRange() {
 		const fromStr = document.getElementById("dateFrom").value;
 		const toStr = document.getElementById("dateTo").value;
-
+ 
 		if (!fromStr && !toStr) {
 			alert("Please select at least a start or end date.");
 			return;
 		}
-
+ 
 		const from = fromStr || "0000-00-00";
 		const to = toStr || "9999-99-99";
-
+ 
 		// Count total days in range to report gaps
 		let daysInRange = 0;
 		if (fromStr && toStr) {
@@ -700,7 +851,7 @@
 			const d2 = new Date(toStr);
 			daysInRange = Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1;
 		}
-
+ 
 		let count = 0;
 		for (const f of allFiles.daily) {
 			const fileDate = f.filename.substring(0, 10);
@@ -709,10 +860,10 @@
 				count++;
 			}
 		}
-
+ 
 		syncCheckboxes();
 		updateSelectionUI();
-
+ 
 		if (count === 0) {
 			alert("No daily files found in the selected date range.");
 		} else if (daysInRange > 0 && count < daysInRange) {
@@ -720,11 +871,11 @@
 			alert("Selected " + count + " files (" + missing + " date" + (missing !== 1 ? "s" : "") + " in this range had no data).");
 		}
 	}
-
+ 
 	// ============================================================
 	// Browser Download Queue
 	// ============================================================
-
+ 
 	function getSelectedFileObjects() {
 		const result = [];
 		for (const type of ["static", "daily", "monthly"]) {
@@ -734,11 +885,11 @@
 		}
 		return result;
 	}
-
+ 
 	function startBrowserDownload() {
 		const files = getSelectedFileObjects();
 		if (files.length === 0) return;
-
+ 
 		if (files.length > 50) {
 			const proceed = confirm(
 				"You have " + files.length + " files selected. " +
@@ -748,7 +899,7 @@
 			);
 			if (!proceed) return;
 		}
-
+ 
 		downloadQueue = {
 			files: files,
 			current: 0,
@@ -757,28 +908,28 @@
 			delayMs: 3000,
 			timeoutId: null,
 		};
-
+ 
 		showProgressPanel();
 		processNextDownload();
 	}
-
+ 
 	function processNextDownload() {
 		if (!downloadQueue || downloadQueue.cancelled) {
 			finishDownloadQueue("cancelled");
 			return;
 		}
 		if (downloadQueue.paused) return;
-
+ 
 		if (downloadQueue.current >= downloadQueue.files.length) {
 			finishDownloadQueue("complete");
 			return;
 		}
-
+ 
 		const file = downloadQueue.files[downloadQueue.current];
 		const url = "/archive/download/" + encodeURIComponent(file.filename);
-
+ 
 		updateProgressUI(file);
-
+ 
 		// Trigger download via hidden iframe
 		let iframe = document.getElementById("downloadIframe");
 		if (!iframe) {
@@ -788,26 +939,26 @@
 			document.body.appendChild(iframe);
 		}
 		iframe.src = url;
-
+ 
 		downloadQueue.current++;
-
+ 
 		// Schedule next download after a delay to avoid overlapping
 		// requests on the single-threaded server
 		downloadQueue.timeoutId = setTimeout(processNextDownload, downloadQueue.delayMs);
 	}
-
+ 
 	function updateProgressUI(currentFile) {
 		if (!downloadQueue) return;
 		const total = downloadQueue.files.length;
 		const current = downloadQueue.current + 1;
 		const pct = Math.round((downloadQueue.current / total) * 100);
-
+ 
 		document.getElementById("progressCount").textContent = current + " / " + total;
 		document.getElementById("progressBar").style.width = pct + "%";
 		document.getElementById("progressCurrentFile").textContent =
 			"Current: " + currentFile.filename + " (" + currentFile.size_human + ")";
 	}
-
+ 
 	function showProgressPanel() {
 		document.getElementById("progressPanel").classList.add("visible");
 		document.getElementById("progressLabel").textContent = "Downloading...";
@@ -818,11 +969,11 @@
 		document.getElementById("btnCancel").textContent = "Cancel";
 		document.getElementById("btnCancel").onclick = cancelDownload;
 	}
-
+ 
 	function togglePauseDownload() {
 		if (!downloadQueue) return;
 		downloadQueue.paused = !downloadQueue.paused;
-
+ 
 		if (downloadQueue.paused) {
 			if (downloadQueue.timeoutId) clearTimeout(downloadQueue.timeoutId);
 			document.getElementById("btnPause").textContent = "Resume";
@@ -833,14 +984,14 @@
 			processNextDownload();
 		}
 	}
-
+ 
 	function cancelDownload() {
 		if (!downloadQueue) return;
 		downloadQueue.cancelled = true;
 		if (downloadQueue.timeoutId) clearTimeout(downloadQueue.timeoutId);
 		finishDownloadQueue("cancelled");
 	}
-
+ 
 	function finishDownloadQueue(reason) {
 		if (reason === "complete") {
 			document.getElementById("progressLabel").textContent = "Complete!";
@@ -855,19 +1006,19 @@
 			downloadQueue = null;
 		};
 	}
-
+ 
 	// ============================================================
 	// Download Script & URL List Generation
 	// ============================================================
-
+ 
 	function generateDownloadScript() {
 		const files = getSelectedFileObjects();
 		if (files.length === 0) return;
-
+ 
 		const baseUrl = window.location.origin + "/archive/download/";
 		let totalSize = 0;
 		for (const f of files) totalSize += f.size_bytes;
-
+ 
 		const lines = [
 			"#!/bin/bash",
 			"#",
@@ -909,17 +1060,17 @@
 			"}",
 			"",
 		];
-
+ 
 		for (const f of files) {
 			const url = baseUrl + encodeURIComponent(f.filename);
 			lines.push('download_file "' + url + '" "' + f.filename + '"');
 		}
-
+ 
 		lines.push("");
 		lines.push("echo ''");
 		lines.push('echo "Download complete. ${CURRENT} files processed, ${FAILED} failed."');
 		lines.push("");
-
+ 
 		const blob = new Blob([lines.join("\n")], { type: "text/x-shellscript" });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement("a");
@@ -930,15 +1081,15 @@
 		document.body.removeChild(a);
 		URL.revokeObjectURL(url);
 	}
-
+ 
 	function generateUrlList() {
 		const files = getSelectedFileObjects();
 		if (files.length === 0) return;
-
+ 
 		const baseUrl = window.location.origin + "/archive/download/";
 		const urls = files.map(f => baseUrl + encodeURIComponent(f.filename));
 		const text = urls.join("\n");
-
+ 
 		navigator.clipboard.writeText(text).then(function() {
 			const btn = document.getElementById("btnGenerateUrlList");
 			const originalText = btn.textContent;
@@ -957,7 +1108,7 @@
 			URL.revokeObjectURL(url);
 		});
 	}
-
+ 
 	window.onload = loadFiles;
 </script>
 </body>
