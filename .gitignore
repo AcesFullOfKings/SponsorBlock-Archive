@@ -27,3 +27,12 @@ temp/
 .DS_Store
 test_index_performance.py
 .code-workspace
+
+# secrets - never commit
+my_secrets.py
+secrets.py
+config_old.py
+
+# local-only scripts and data
+utilities/
+excluded_userIDs.txt

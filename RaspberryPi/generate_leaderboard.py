@@ -35,10 +35,17 @@ try:
 except FileNotFoundError:
 	pass
 
-with open("all_personabots.txt", "r") as f:
-	personabots = set(f.read().split("\n"))
-
 auto_upvotes_endtime = 1598989542
+
+# userIDs left off the leaderboard. Their segments still count towards global stats.
+# The list is kept out of the repo: one userID per line in excluded_userIDs.txt
+try:
+	with open("excluded_userIDs.txt", "r") as f:
+		excluded_users = {line.strip() for line in f if line.strip()}
+except FileNotFoundError:
+	print("Warning: excluded_userIDs.txt not found - no users will be excluded from the leaderboard.")
+	excluded_users = set()
+
 start_time = time()
 
 # overall global stats:
@@ -144,6 +151,12 @@ usernames.close() # finished with this
 user_tuples=[]
 while users:
 	user_id, user_info = users.popitem() # returns and deletes the next item from users as a tuple of (key, value)
+	if user_id in excluded_users:
+		continue
+	if "pastebin.com" in user_info["username"] and user_id != "6b1c73ae7b1e60aef2d73c5de8f3ee06d220f836e0f8c5daa9255f8c2b4a2c9b":
+		user_info["username"] = "pastebin.com/aJ1JWwPm"
+	elif ".com" in user_info["username"].lower():
+		user_info["username"] = user_id
 	user_tuple = (user_id, user_info["username"], user_info["submissions"], user_info["total_skips"], user_info["time_saved"], user_info["total_votes"])
 	user_tuples.append(user_tuple)
 
