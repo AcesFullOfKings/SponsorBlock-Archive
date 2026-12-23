@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Job alerts</title>
+<style nonce="NONCE">
+:root {
+	color-scheme: light dark;
+	--bg: light-dark(#ffffff, #0d1716); --ink: light-dark(#17211f, #eaf1ef); --soft: light-dark(#53625f, #a5b5b1);
+	--field: light-dark(#eef4f2, #16302c); --line: light-dark(#c9d6d3, #2c4540); --top: #0b4f49; --go: light-dark(#0b4f49, #8fdccb);
+	--go-ink: light-dark(#ffffff, #08201d); --new: #ffd25e; --bad: light-dark(#a3261c, #ffa79d);
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.5 system-ui, "Segoe UI", Arial, sans-serif; }
+[hidden] { display: none !important; }
+header { background: var(--top); color: #fff; padding: 20px max(16px, calc(50vw - 340px)) 0; }
+h1 { margin: 0; font-size: 30px; line-height: 1.1; }
+#checked { margin: 6px 0 16px; opacity: .9; }
+nav { display: flex; gap: 4px; }
+nav button { background: none; color: #fff; border: 0; border-radius: 8px 8px 0 0; padding: 0 18px; font-weight: 600; }
+nav button[aria-current=page] { background: var(--bg); color: var(--ink); }
+main { max-width: 712px; margin: 0 auto; padding: 24px 16px 80px; }
+h2 { font-size: 21px; margin: 36px 0 4px; }
+section > h2:first-child { margin-top: 0; }
+p { margin: 0 0 12px; }
+.soft { color: var(--soft); }
+.bad { color: var(--bad); }
+button, input, .button { font: inherit; min-height: 44px; border-radius: 8px; }
+button, .button { cursor: pointer; border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 16px;
+	display: inline-flex; align-items: center; text-decoration: none; }
+button:disabled { opacity: .55; cursor: default; }
+.main { background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 600; }
+.text { border: 0; background: none; padding: 0 8px; color: var(--soft); text-decoration: underline; }
+input:not([type=checkbox]) { border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; }
+input[type=checkbox] { width: 24px; height: 24px; min-height: 0; margin: 0; accent-color: var(--go); flex: none; }
+:focus-visible { outline: 3px solid var(--new); outline-offset: 2px; }
+form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+form input { flex: 1 1 220px; }
+.item { border-top: 1px solid var(--line); padding: 18px 0; }
+.item h3 { margin: 0; font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
+.item p { margin: 4px 0 0; overflow-wrap: anywhere; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.tag { background: var(--new); color: #2b2100; border-radius: 4px; padding: 1px 8px; font-size: 14px; font-weight: 600; margin-right: 8px; }
+.chip { display: inline-flex; align-items: center; background: var(--field); border-radius: 22px; padding-left: 16px; }
+.chip button { border: 0; background: none; padding: 0 14px; font-size: 20px; }
+.box { background: var(--field); border-radius: 8px; padding: 14px 16px; margin-top: 12px; }
+.pick button[aria-pressed=true] { background: var(--field); font-weight: 600; border-color: var(--go); }
+label.check { display: flex; gap: 12px; align-items: center; min-height: 44px; }
+#toast { position: fixed; inset: auto 16px 16px; margin: 0 auto; max-width: 560px; background: var(--ink); color: var(--bg);
+	border-radius: 8px; padding: 10px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+#toast button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; }
+#door { max-width: 420px; }
+#passcode { font-size: 24px; letter-spacing: 3px; }
+</style>
+</head>
+<body>
+<header>
+	<h1>Job alerts</h1>
+	<p id="checked"></p>
+	<nav id="tabs" hidden>
+		<button data-tab="jobs">Jobs</button>
+		<button data-tab="sites">Sites</button>
+		<button data-tab="settings">Settings</button>
+	</nav>
+</header>
+<main>
+	<section id="door" hidden>
+		<h2>Enter your passcode</h2>
+		<p>It's the 8 numbers you were sent. You only need to do this once on this device.</p>
+		<form id="door-form">
+			<input id="passcode" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-label="Passcode">
+			<button class="main">Open</button>
+		</form>
+		<p id="door-problem" class="bad" role="alert"></p>
+	</section>
+
+	<p id="offline" class="box" hidden></p>
+
+	<section id="jobs" hidden>
+		<div class="row pick" id="filters"></div>
+		<div id="job-list"></div>
+	</section>
+
+	<section id="sites" hidden>
+		<h2>Add a site</h2>
+		<p class="soft">Go to the page that lists the jobs, copy its link, and paste it here.</p>
+		<form id="site-form">
+			<input id="site-link" inputmode="url" autocomplete="off" placeholder="Paste the link" aria-label="Link to the list of jobs">
+			<button class="main">Add</button>
+		</form>
+		<p id="site-problem" class="bad" role="alert"></p>
+		<h2>Your sites</h2>
+		<div id="site-list"></div>
+	</section>
+
+	<section id="settings" hidden>
+		<h2>Words to look for</h2>
+		<p class="soft">You'll hear about any job that has one or more of these.</p>
+		<div class="row" id="keywords"></div>
+		<form data-list="keywords"><input aria-label="New word or phrase" placeholder="Word or phrase"><button>Add</button></form>
+		<label class="check"><input type="checkbox" id="mentions"> <span>Also tell me when the word is only in the advert, not the job title</span></label>
+
+		<h2>Where to send alerts</h2>
+		<form id="email-form"><input id="email" type="email" autocomplete="email" aria-label="Your email address"><button>Save</button></form>
+		<div class="row"><button id="test">Send test alert</button><span id="test-result" class="soft" role="status"></span></div>
+
+		<h2>When to check</h2>
+		<p class="soft">Every day at these times, Brisbane time.</p>
+		<div class="row" id="times"></div>
+		<div class="row"><button id="add-time">Add a time</button></div>
+
+		<h2>Places</h2>
+		<p class="soft">Leave this empty to see jobs everywhere. If you add a place, such as Australia, jobs that are clearly
+			somewhere else are left out. Jobs that don't say where they are still appear.</p>
+		<div class="row" id="locations"></div>
+		<form data-list="locations"><input aria-label="New place" placeholder="Place"><button>Add</button></form>
+
+		<h2>Words to avoid</h2>
+		<p class="soft">Jobs with one of these in the title are left out.</p>
+		<div class="row" id="exclude"></div>
+		<form data-list="exclude"><input aria-label="New word to avoid" placeholder="Word or phrase"><button>Add</button></form>
+
+		<h2>This device</h2>
+		<div class="row"><button id="sign-out">Sign out</button></div>
+	</section>
+</main>
+<div id="toast" role="status" hidden><span></span><button hidden>Undo</button></div>
+
+<script nonce="NONCE">
+{
+const API = "/job-alerts/api/", ZONE = "Australia/Brisbane";
+const $ = id => document.getElementById(id);
+let data = null, tab = "jobs", filter = "open", waitingFor = 0;
+
+// Everything shown is set as text, never as HTML, because titles come from other websites.
+function el(tag, props = {}, ...children) {
+	const e = document.createElement(tag);
+	for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v);
+	e.append(...children.filter(c => c != null));
+	return e;
+}
+
+async function call(path, body) {
+	let r, out = {};
+	try {
+		r = await fetch(API + path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+	} catch { throw new Error("The page couldn't be reached. Please check your internet connection."); }
+	try { out = await r.json(); } catch {}
+	if (r.status === 401) { showDoor(); throw new Error(""); }
+	if (!r.ok) throw new Error(out.error || "Something went wrong. Please try again.");
+	return out;
+}
+
+// --- times and wording ---
+
+const fmt = (t, o) => new Date(t).toLocaleString("en-AU", {timeZone: ZONE, ...o});
+const dayOf = t => fmt(t, {year: "numeric", month: "numeric", day: "numeric"});
+function when(t) {
+	const time = fmt(t, {hour: "numeric", minute: "2-digit"}), now = data.now * 1000;
+	if (dayOf(t) === dayOf(now)) return time;
+	if (dayOf(t) === dayOf(now - 864e5)) return time + " yesterday";
+	return fmt(t, {weekday: "long", day: "numeric", month: "long"});
+}
+const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const quoted = list => list.map(w => `\u201c${w}\u201d`).join(" or ");
+
+let toastTimer;
+function toast(text, undo) {
+	const box = $("toast"), button = box.lastElementChild;
+	box.firstElementChild.textContent = text;
+	button.hidden = !undo;
+	button.onclick = () => { box.hidden = true; undo(); };
+	box.hidden = false;
+	clearTimeout(toastTimer);
+	toastTimer = setTimeout(() => box.hidden = true, undo ? 9000 : 4000);
+}
+
+async function attempt(work, place) {
+	if (place) place.textContent = "";
+	try { return await work() ?? true; }
+	catch (e) { if (e.message) place ? place.textContent = e.message : toast(e.message); return false; }
+}
+
+async function save(changes, place) {
+	return attempt(async () => { data.settings = (await call("settings", changes)).settings; draw(); }, place);
+}
+
+// --- signing in ---
+
+function showDoor() {
+	data = null;
+	clearTimeout(refreshTimer);
+	for (const id of ["tabs", "jobs", "sites", "settings", "offline"]) $(id).hidden = true;
+	$("checked").textContent = "";
+	$("door").hidden = false;
+	$("passcode").focus();
+}
+$("door-form").onsubmit = e => {
+	e.preventDefault();
+	attempt(async () => {
+		await call("sign-in", {passcode: $("passcode").value});
+		$("passcode").value = "";
+		$("door").hidden = true;
+		await refresh();
+	}, $("door-problem"));
+};
+$("sign-out").onclick = () => attempt(async () => { await call("sign-out", {}); showDoor(); });
+
+// --- drawing ---
+
+function draw() {
+	if (!data) return;
+	$("tabs").hidden = false;
+	for (const b of $("tabs").children) {
+		b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+		$(b.dataset.tab).hidden = b.dataset.tab !== tab;
+	}
+	const {report, settings} = data;
+	$("checked").textContent = report.checking ? "Checking your sites now"
+		: report.last_check ? `Last checked ${when(report.last_check)}` : "Not checked yet";
+	const quiet = data.now - (data.contact || 0) > 1200;
+	$("offline").hidden = !quiet && !report.email_problem;
+	$("offline").textContent = quiet ? "The checker is offline at the moment. It will catch up by itself when it's back, and anything you change here is kept."
+		: "New jobs are being found, but the emails aren't going out. It will keep trying. You can see the jobs here.";
+	drawJobs(report.jobs || [], settings);
+	drawSites(settings.sites || [], report);
+	drawSettings(settings);
+}
+
+function drawJobs(jobs, settings) {
+	const watched = new Set((settings.sites || []).map(s => s.url)), marks = data.marks;
+	const groups = {
+		open: jobs.filter(j => !marks[j.id] && watched.has(j.site)),
+		saved: jobs.filter(j => marks[j.id] === "saved"),
+		hidden: jobs.filter(j => marks[j.id] === "hidden" && watched.has(j.site)),
+	};
+	const names = {open: "Jobs", saved: "Saved", hidden: "Not interested"};
+	$("filters").replaceChildren(...Object.keys(names).map(k => el("button", {
+		"aria-pressed": String(k === filter), onclick: () => { filter = k; draw(); }}, `${names[k]} (${groups[k].length})`)));
+	const list = groups[filter], fresh = list.filter(j => j.new), old = list.filter(j => !j.new), out = [];
+	if (filter !== "open") out.push(...list.map(j => jobItem(j, settings)));
+	else {
+		if (fresh.length) out.push(el("h2", {}, "New since you added the site"), ...fresh.map(j => jobItem(j, settings)));
+		if (old.length) out.push(el("h2", {}, "Already there when you added the site"), ...old.map(j => jobItem(j, settings)));
+	}
+	if (!list.length) out.push(el("p", {className: "box"}, {
+		open: watched.size ? "Nothing to show yet. New jobs appear here, and you'll get an email too." : "Add a site first, on the Sites screen.",
+		saved: "Jobs you save appear here.", hidden: "Jobs you mark as not interested appear here."}[filter]));
+	$("job-list").replaceChildren(...out);
+}
+
+function jobItem(j, settings) {
+	const site = (settings.sites || []).find(s => s.url === j.site), mark = data.marks[j.id];
+	const recent = j.new && data.now * 1000 - new Date(j.found) < 2 * 864e5;
+	const set = value => attempt(async () => {
+		const before = data.marks[j.id] || null;
+		await call("mark", {job: j.id, mark: value});
+		value ? data.marks[j.id] = value : delete data.marks[j.id];
+		draw();
+		toast({saved: "Saved", hidden: "Moved to Not interested"}[value] || "Moved back to Jobs", () => set(before));
+	});
+	return el("article", {className: "item"},
+		el("h3", {}, recent ? el("span", {className: "tag"}, "New") : null, j.title),
+		el("p", {className: "soft"}, `${site ? site.name : j.site_name} \u00b7 found ${when(j.found)}`),
+		j.mention || (j.line && j.line !== j.title) ? el("p", {}, `${j.mention ? "In the advert: " : ""}\u201c${j.line}\u201d`) : null,
+		el("div", {className: "row"},
+			el("a", {className: "button main", href: /^https?:/i.test(j.link) ? j.link : j.site, target: "_blank", rel: "noopener noreferrer"}, j.link ? "Open job" : "Open list"),
+			mark === "saved" ? el("button", {onclick: () => set(null)}, "Remove from saved") : el("button", {onclick: () => set("saved")}, "Save"),
+			mark === "hidden" ? el("button", {onclick: () => set(null)}, "Move back to Jobs")
+				: mark ? null : el("button", {onclick: () => set("hidden")}, "Not interested")));
+}
+
+function siteStatus(s, r, words) {
+	if (!r || !r.status) return ["Waiting for its first check. This usually takes a few minutes.", false];
+	if (r.status === "blocked") return ["This site doesn't allow automatic checks. Please use its own email alerts.", true];
+	if (r.status === "error") return [r.last_ok ? `Couldn't read this site since ${when(r.failing_since)}. It will keep trying.`
+		: "Couldn't read this site yet. It will keep trying.", true];
+	const line = `Checked ${when(r.last_ok)}, ${r.new ? count(r.new, "new job") : "nothing new"}`;
+	return r.status === "thin" ? [line + ". The page showed far less than usual, so some jobs may be missing.", true] : [line, false];
+}
+
+function drawSites(sites, report) {
+	const byUrl = Object.fromEntries((report.sites || []).map(r => [r.url, r])), words = data.settings.keywords || [];
+	if (document.activeElement?.closest("#site-list input")) return; // don't disturb someone who is typing
+	$("site-list").replaceChildren(...sites.map(s => {
+		const r = byUrl[s.url], [line, bad] = siteStatus(s, r, words);
+		const read = r && r.last_ok && !data.answers[s.url];
+		const reply = value => attempt(async () => {
+			await call("looks-right", {url: s.url, answer: value});
+			data.answers[s.url] = value;
+			draw();
+			toast(value === "yes" ? "Great, thanks" : "Thanks. This will be looked into for you.");
+		});
+		return el("article", {className: "item"},
+			el("h3", {}, s.name),
+			el("p", {className: bad ? "bad" : "soft"}, line),
+			read ? el("div", {className: "box"},
+				el("p", {}, `I read ${count(r.pages, "page")} and found ${words.length ? quoted(words) : "your words"} `
+					+ `${r.found === 0 ? "nowhere" : r.found === 1 ? "in one job" : `in ${r.found} jobs`}. Does this look right?`),
+				el("div", {className: "row"}, el("button", {onclick: () => reply("yes")}, "Yes"), el("button", {onclick: () => reply("no")}, "No"))) : null,
+			el("div", {className: "row"},
+				el("a", {className: "button", href: s.url, target: "_blank", rel: "noopener noreferrer"}, "Open site"),
+				el("button", {onclick: e => rename(s, e.target.closest("article"))}, "Rename"),
+				el("button", {onclick: () => removeSite(s)}, "Remove")));
+	}), sites.length ? "" : el("p", {className: "box"}, "No sites yet."));
+}
+
+function rename(site, item) {
+	const input = el("input", {value: site.name, maxLength: 80, "aria-label": "Name"});
+	const form = el("form", {onsubmit: e => {
+		e.preventDefault();
+		input.blur();
+		save({sites: data.settings.sites.map(s => s.url === site.url ? {...s, name: input.value} : s)});
+	}}, input, el("button", {className: "main"}, "Save"), el("button", {type: "button", onclick: () => { input.blur(); draw(); }}, "Cancel"));
+	item.querySelector("h3").replaceWith(form);
+	input.select();
+}
+
+async function removeSite(site) {
+	const before = data.settings.sites;
+	if (await save({sites: before.filter(s => s.url !== site.url)}))
+		toast(`Removed ${site.name}`, () => save({sites: before}));
+}
+
+$("site-form").onsubmit = async e => {
+	e.preventDefault();
+	const box = $("site-link"), before = (data.settings.sites || []).length;
+	if (!box.value.trim()) return;
+	if (await save({sites: [...(data.settings.sites || []), {url: box.value.trim()}]}, $("site-problem"))) {
+		box.value = "";
+		toast(data.settings.sites.length > before ? "Added. It will be checked in the next few minutes." : "That site is already on your list");
+	}
+};
+
+function drawSettings(settings) {
+	for (const key of ["keywords", "locations", "exclude"]) {
+		const list = settings[key] || [];
+		$(key).replaceChildren(...list.map(w => el("span", {className: "chip"}, w,
+			el("button", {"aria-label": `Remove ${w}`, onclick: async () => {
+				if (await save({[key]: list.filter(x => x !== w)})) toast(`Removed ${w}`, () => save({[key]: list}));
+			}}, "\u00d7"))));
+	}
+	$("mentions").checked = settings.include_mentions !== false;
+	if (document.activeElement !== $("email")) $("email").value = settings.send_to || "";
+	if (!document.activeElement?.closest("#times")) {
+		const times = settings.times || [];
+		$("times").replaceChildren(...times.map((t, i) => el("span", {className: "chip"},
+			el("input", {type: "time", value: t, "aria-label": "Time to check", onblur: e => {
+				if (e.target.value && e.target.value !== t) save({times: times.map((x, k) => k === i ? e.target.value : x)});
+				else e.target.value = t;
+			}}),
+			times.length > 1 ? el("button", {"aria-label": `Remove ${t}`, onclick: () => save({times: times.filter(x => x !== t)})}, "\u00d7") : null)));
+	}
+	const test = data.test, waiting = test && !test.result && data.now - test.at < 600;
+	$("test").disabled = !!waiting || !settings.send_to;
+	$("test-result").className = test?.result && !test.result.ok ? "bad" : "soft";
+	$("test-result").textContent = !settings.send_to ? "Save your email address first."
+		: waiting ? "Sending. This can take a few minutes."
+		: test?.id === waitingFor && test.result ? (test.result.ok ? "Sent. Please check your inbox, and your spam folder too."
+			: "It couldn't be sent. This will be looked into for you.")
+		: test?.id === waitingFor && waitingFor ? "The checker didn't answer. Please try again later." : "";
+	if (waiting) waitingFor = test.id;
+}
+
+for (const form of document.querySelectorAll("form[data-list]")) form.onsubmit = async e => {
+	e.preventDefault();
+	const box = form.querySelector("input"), key = form.dataset.list;
+	if (box.value.trim() && await save({[key]: [...(data.settings[key] || []), box.value]})) box.value = "";
+};
+$("mentions").onchange = e => save({include_mentions: e.target.checked});
+$("email-form").onsubmit = async e => {
+	e.preventDefault();
+	const value = $("email").value;
+	document.activeElement.blur();
+	if (await save({send_to: value})) toast("Saved");
+	else $("email").value = value;
+};
+$("add-time").onclick = () => {
+	const times = data.settings.times || [];
+	const free = ["12:00", "18:00", "09:00", "15:00", "21:00", "07:00", "10:00", "13:00"].find(t => !times.includes(t));
+	if (free) save({times: [...times, free]});
+};
+$("test").onclick = () => attempt(async () => { data.test = (await call("test", {})).test; draw(); });
+$("tabs").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; draw(); scrollTo(0, 0); } };
+
+// --- keeping up to date ---
+
+let refreshTimer;
+async function refresh() {
+	clearTimeout(refreshTimer);
+	let failed = false;
+	try {
+		data = await call("state");
+		$("door").hidden = true;
+		draw();
+	} catch (e) {
+		failed = true;
+		if (e.message && !data) $("checked").textContent = e.message;
+	}
+	if (data || failed && $("door").hidden) refreshTimer = setTimeout(refresh, document.hidden ? 300000 : 20000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && data) refresh(); });
+refresh();
+}
+</script>
+</body>
+</html>
