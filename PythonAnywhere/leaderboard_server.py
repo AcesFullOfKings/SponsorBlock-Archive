@@ -1069,6 +1069,12 @@ def files_view(filename):
 	return stream()
 
 
+# Adds the pages under /job-alerts. If they can't load, the rest of the site carries on without them.
+try:
+	import job_alerts
+except Exception as ex:
+	log(f"job_alerts was not loaded: {type(ex).__name__}: {ex}")
+
 application = default_app()
 
 if __name__ == "__main__":
