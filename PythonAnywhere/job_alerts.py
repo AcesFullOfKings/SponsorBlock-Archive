@@ -369,6 +369,8 @@ def checker(db):
     extra = {}
     if isinstance(data.get("test_jobs"), list):
         put(db, "test_jobs", [{k: str(j.get(k) or "")[:5000] for k in ("title", "text")} for j in data["test_jobs"][:200]])
+        if not data["test_jobs"]:
+            db.execute("DELETE FROM visits")  # the test is over
     if data.get("want_test"):
         extra = {"test_jobs": get(db, "test_jobs", []), "visits": db.execute("SELECT at, path, agent FROM visits ORDER BY rowid").fetchall()}
     asked = [{"id": i, "kind": k, "data": json.loads(d)} for i, k, d in db.execute(
