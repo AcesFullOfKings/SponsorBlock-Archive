@@ -366,6 +366,10 @@ def checker(db):
     # The version shows what the change was based on, so that it can't undo one made on the page in the meantime.
     if isinstance(data.get("change"), dict) and data.get("version") == get(db, "version", 0):
         save_settings(db, valid_settings(data["change"]))
+        if data.get("clear"):  # start again as if nobody had used the page
+            for table in ("marks", "answers", "requests", "visits"):
+                db.execute(f"DELETE FROM {table}")
+            put(db, "report", {})
     extra = {}
     if isinstance(data.get("test_jobs"), list):
         put(db, "test_jobs", [{k: str(j.get(k) or "")[:5000] for k in ("title", "text")} for j in data["test_jobs"][:200]])

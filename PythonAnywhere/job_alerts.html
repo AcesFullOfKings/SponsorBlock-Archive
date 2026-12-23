@@ -33,6 +33,7 @@ button, .button { cursor: pointer; border: 1px solid var(--line); background: va
 button:disabled { opacity: .55; cursor: default; }
 .main { background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 600; }
 .text { border: 0; background: none; padding: 0 8px; color: var(--soft); text-decoration: underline; }
+.after { margin-top: 16px; }
 input { border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; }
 :focus-visible { outline: 3px solid var(--new); outline-offset: 2px; }
 form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
@@ -231,10 +232,28 @@ function drawJobs(jobs, settings) {
 		if (fresh.length) out.push(el("h2", {}, "New since you added the site"), ...fresh.map(j => jobItem(j, settings)));
 		if (old.length) out.push(el("h2", {}, "Already there when you added the site"), ...old.map(j => jobItem(j, settings)));
 	}
-	if (!list.length) out.push(el("p", {className: "box"}, {
+	const starting = !watched.size && !groups.saved.length;
+	$("filters").hidden = starting;
+	if (starting) out.splice(0, Infinity, ...welcome(settings));
+	else if (!list.length) out.push(el("p", {className: "box"}, {
 		open: watched.size ? "Nothing to show yet. New jobs appear here, and you'll get an email too." : "Add a site first, on the Sites screen.",
 		saved: "Jobs you save appear here.", hidden: "Jobs you mark as not interested appear here."}[filter]));
 	$("job-list").replaceChildren(...out);
+}
+
+function welcome(settings) {
+	const words = settings.keywords || [];
+	return [
+		el("h2", {}, "Welcome"),
+		el("p", {}, `This page watches job sites for you. When a new job mentions ${words.length ? quoted(words) : "one of your words"}, you get an email.`),
+		el("ol", {},
+			el("li", {}, "Go to a company's website and find the page that lists its jobs."),
+			el("li", {}, "Copy the link from the bar at the top of your browser."),
+			el("li", {}, "Press the button below, paste the link and press Add. Do the same for each company.")),
+		el("div", {className: "row"}, el("button", {className: "main", onclick: () => { tab = "sites"; draw(); scrollTo(0, 0); }}, "Add your first site")),
+		el("p", {className: "soft after"}, (settings.send_to ? `Emails go to ${settings.send_to}. ` : "")
+			+ "You can change your email address and the words to look for in Settings."),
+	];
 }
 
 function jobItem(j, settings) {
