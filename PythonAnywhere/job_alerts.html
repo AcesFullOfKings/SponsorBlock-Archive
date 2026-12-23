@@ -33,8 +33,7 @@ button, .button { cursor: pointer; border: 1px solid var(--line); background: va
 button:disabled { opacity: .55; cursor: default; }
 .main { background: var(--go); color: var(--go-ink); border-color: var(--go); font-weight: 600; }
 .text { border: 0; background: none; padding: 0 8px; color: var(--soft); text-decoration: underline; }
-input:not([type=checkbox]) { border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; }
-input[type=checkbox] { width: 24px; height: 24px; min-height: 0; margin: 0; accent-color: var(--go); flex: none; }
+input { border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; }
 :focus-visible { outline: 3px solid var(--new); outline-offset: 2px; }
 form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 form input { flex: 1 1 220px; }
@@ -47,7 +46,6 @@ form input { flex: 1 1 220px; }
 .chip button { border: 0; background: none; padding: 0 14px; font-size: 20px; }
 .box { background: var(--field); border-radius: 8px; padding: 14px 16px; margin-top: 12px; }
 .pick button[aria-pressed=true] { background: var(--field); font-weight: 600; border-color: var(--go); }
-label.check { display: flex; gap: 12px; align-items: center; min-height: 44px; }
 #toast { position: fixed; inset: auto 16px 16px; margin: 0 auto; max-width: 560px; background: var(--ink); color: var(--bg);
 	border-radius: 8px; padding: 10px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 #toast button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; }
@@ -99,8 +97,7 @@ label.check { display: flex; gap: 12px; align-items: center; min-height: 44px; }
 		<h2>Words to look for</h2>
 		<p class="soft">You'll hear about any job that has one or more of these.</p>
 		<div class="row" id="keywords"></div>
-		<form data-list="keywords"><input aria-label="New word or phrase" placeholder="Word or phrase"><button>Add</button></form>
-		<label class="check"><input type="checkbox" id="mentions"> <span>Also tell me when the word is only in the advert, not the job title</span></label>
+		<form id="keyword-form"><input id="keyword" aria-label="New word or phrase" placeholder="Word or phrase"><button>Add</button></form>
 
 		<h2>Where to send alerts</h2>
 		<form id="email-form"><input id="email" type="email" autocomplete="email" aria-label="Your email address"><button>Save</button></form>
@@ -110,17 +107,6 @@ label.check { display: flex; gap: 12px; align-items: center; min-height: 44px; }
 		<p class="soft">Every day at these times, Brisbane time.</p>
 		<div class="row" id="times"></div>
 		<div class="row"><button id="add-time">Add a time</button></div>
-
-		<h2>Places</h2>
-		<p class="soft">Leave this empty to see jobs everywhere. If you add a place, such as Australia, jobs that are clearly
-			somewhere else are left out. Jobs that don't say where they are still appear.</p>
-		<div class="row" id="locations"></div>
-		<form data-list="locations"><input aria-label="New place" placeholder="Place"><button>Add</button></form>
-
-		<h2>Words to avoid</h2>
-		<p class="soft">Jobs with one of these in the title are left out.</p>
-		<div class="row" id="exclude"></div>
-		<form data-list="exclude"><input aria-label="New word to avoid" placeholder="Word or phrase"><button>Add</button></form>
 
 		<h2>This device</h2>
 		<div class="row"><button id="sign-out">Sign out</button></div>
@@ -335,14 +321,11 @@ $("site-form").onsubmit = async e => {
 };
 
 function drawSettings(settings) {
-	for (const key of ["keywords", "locations", "exclude"]) {
-		const list = settings[key] || [];
-		$(key).replaceChildren(...list.map(w => el("span", {className: "chip"}, w,
-			el("button", {"aria-label": `Remove ${w}`, onclick: async () => {
-				if (await save({[key]: list.filter(x => x !== w)})) toast(`Removed ${w}`, () => save({[key]: list}));
-			}}, "\u00d7"))));
-	}
-	$("mentions").checked = settings.include_mentions !== false;
+	const keywords = settings.keywords || [];
+	$("keywords").replaceChildren(...keywords.map(w => el("span", {className: "chip"}, w,
+		el("button", {"aria-label": `Remove ${w}`, onclick: async () => {
+			if (await save({keywords: keywords.filter(x => x !== w)})) toast(`Removed ${w}`, () => save({keywords}));
+		}}, "\u00d7"))));
 	if (document.activeElement !== $("email")) $("email").value = settings.send_to || "";
 	if (!document.activeElement?.closest("#times")) {
 		const times = settings.times || [];
@@ -364,12 +347,11 @@ function drawSettings(settings) {
 	if (waiting) waitingFor = test.id;
 }
 
-for (const form of document.querySelectorAll("form[data-list]")) form.onsubmit = async e => {
+$("keyword-form").onsubmit = async e => {
 	e.preventDefault();
-	const box = form.querySelector("input"), key = form.dataset.list;
-	if (box.value.trim() && await save({[key]: [...(data.settings[key] || []), box.value]})) box.value = "";
+	const box = $("keyword");
+	if (box.value.trim() && await save({keywords: [...(data.settings.keywords || []), box.value]})) box.value = "";
 };
-$("mentions").onchange = e => save({include_mentions: e.target.checked});
 $("email-form").onsubmit = async e => {
 	e.preventDefault();
 	const value = $("email").value;

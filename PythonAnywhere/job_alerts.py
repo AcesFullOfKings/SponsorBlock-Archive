@@ -7,6 +7,7 @@ private is kept in this file: settings and the passcode's hash live in the job_a
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
 import random
@@ -34,6 +35,7 @@ MAX_BODY = 3_000_000
 # from this, so it can be public. To change the key, run `python -m jobalert setup-page` there and put the new value here.
 CHECKER_KEY_SHA256 = "7b84c3cbe683134530492a692cf150be41a8badea4bd1121c814fc59fd77d10a"
 
+SETTINGS = ("sites", "keywords", "times", "send_to")
 UNSUPPORTED = re.compile(r"(^|\.)(seek|linkedin|indeed)\.")
 
 SCHEMA = """
@@ -42,6 +44,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, seen INTEGER);
 CREATE TABLE IF NOT EXISTS wrong(visitor TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS marks(job TEXT PRIMARY KEY, mark TEXT);
 CREATE TABLE IF NOT EXISTS answers(url TEXT PRIMARY KEY, answer TEXT);
+CREATE TABLE IF NOT EXISTS visits(at INTEGER, path TEXT, agent TEXT);
 CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, data TEXT, at INTEGER, result TEXT);
 """
 
@@ -179,15 +182,12 @@ def words(value, limit=50):
 def valid_settings(data):
     """Check whichever settings were sent, and return them ready to save."""
     out = {}
-    for key in ("keywords", "exclude", "locations"):
-        if key in data:
-            out[key] = words(data[key])
+    if "keywords" in data:
+        out["keywords"] = words(data["keywords"])
     if "times" in data:
         out["times"] = sorted(set(words(data["times"], 24)))
         if not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in out["times"]):
             raise Invalid("That isn't a time.")
-    if "include_mentions" in data:
-        out["include_mentions"] = bool(data["include_mentions"])
     if "send_to" in data:
         out["send_to"] = str(data["send_to"] or "").strip()
         if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", out["send_to"]) or len(out["send_to"]) > 200:
@@ -206,8 +206,13 @@ def valid_settings(data):
     return out
 
 
+def saved_settings(db):
+    """Only the settings this page has, so that any left from an earlier version have no effect."""
+    return {k: v for k, v in get(db, "settings", {}).items() if k in SETTINGS}
+
+
 def save_settings(db, changes):
-    settings = {**get(db, "settings", {}), **changes}
+    settings = {**saved_settings(db), **changes}
     put(db, "settings", settings)
     put(db, "version", get(db, "version", 0) + 1)
     return settings
@@ -220,13 +225,13 @@ def save_settings(db, changes):
 def page():
     try:
         with open(PAGE, encoding="utf-8") as f:
-            html = f.read()
+            text = f.read()
     except OSError:
         return problem("The page is missing.", 500)
     nonce = random_token(16)
     policy = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
               "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-    return HTTPResponse(html.replace("NONCE", nonce), 200, {
+    return HTTPResponse(text.replace("NONCE", nonce), 200, {
         **SECURITY, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": policy})
 
 
@@ -268,7 +273,7 @@ def sign_out(db):
 @guarded(signed_in)
 def state(db):
     return answer({
-        "settings": get(db, "settings", {}),
+        "settings": saved_settings(db),
         "report": get(db, "report", {}),
         "contact": get(db, "contact"),
         "now": int(time.time()),
@@ -358,6 +363,65 @@ def checker(db):
         db.execute("UPDATE requests SET result=? WHERE id=?", (json.dumps(done.get("result") or {}), done.get("id")))
     if not get(db, "version", 0) and isinstance(data.get("settings"), dict):
         save_settings(db, valid_settings(data["settings"]))  # start from what the checker already uses
+    # The version shows what the change was based on, so that it can't undo one made on the page in the meantime.
+    if isinstance(data.get("change"), dict) and data.get("version") == get(db, "version", 0):
+        save_settings(db, valid_settings(data["change"]))
+    extra = {}
+    if isinstance(data.get("test_jobs"), list):
+        put(db, "test_jobs", [{k: str(j.get(k) or "")[:5000] for k in ("title", "text")} for j in data["test_jobs"][:200]])
+    if data.get("want_test"):
+        extra = {"test_jobs": get(db, "test_jobs", []), "visits": db.execute("SELECT at, path, agent FROM visits ORDER BY rowid").fetchall()}
     asked = [{"id": i, "kind": k, "data": json.loads(d)} for i, k, d in db.execute(
         "SELECT id, kind, data FROM requests WHERE result IS NULL AND at > ? ORDER BY id", (int(time.time()) - 2 * 86400,))]
-    return answer({"version": get(db, "version", 0), "settings": get(db, "settings", {}), "asked": asked})
+    return answer({"version": get(db, "version", 0), "settings": saved_settings(db), "asked": asked, **extra})
+
+
+# --- a public list of pretend jobs, for trying the checker out ---
+# It exists only while the checker has given it some jobs, and it keeps a record of its visits to compare with the checker's.
+
+TEST_PAGE = PREFIX + "/test-jobs"
+PER_PAGE = 5
+# About as much text as a real site has around its jobs, because the checker treats a nearly empty page as one that failed to load.
+TEST_FOOTER = """<footer><p>This list is for checking that new jobs are noticed. It has a few pages, with the newest jobs first, and each
+job has a page to itself. Jobs are added from time to time, and the whole list goes away when the test is over.</p><p>Nothing
+here can be applied for, and there is no company behind it. If you came here looking for work, please try the careers page
+of the company you have in mind instead.</p></footer>"""
+
+
+def test_answer(db, title, content):
+    db.execute("INSERT INTO visits VALUES(?,?,?)", (
+        int(time.time()), request.path + ("?" + request.query_string if request.query_string else ""),
+        request.get_header("User-Agent", "")[:200]))
+    db.execute("DELETE FROM visits WHERE rowid <= (SELECT MAX(rowid) FROM visits) - 1000")
+    return HTTPResponse(
+        f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{html.escape(title)}</title>'
+        '<meta name="viewport" content="width=device-width"></head><body><header><p>This page is a test. None of these jobs are real.</p></header>'
+        f"<main><h1>{html.escape(title)}</h1>{content}</main>{TEST_FOOTER}</body></html>",
+        200, {**SECURITY, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'"})
+
+
+@route(TEST_PAGE)
+@guarded(None)
+def test_list(db):
+    jobs = list(enumerate(get(db, "test_jobs", []), 1))[::-1]  # newest first
+    if not jobs:
+        return problem("There is no test at the moment.", 404)
+    number = request.query.get("page", "1")
+    number = int(number) if re.fullmatch(r"[1-9]\d?", number) else 1
+    shown = jobs[(number - 1) * PER_PAGE:number * PER_PAGE]
+    content = "<ul>" + "".join(f'<li><a href="{TEST_PAGE}/{i}">{html.escape(j["title"])}</a></li>' for i, j in shown) + "</ul>"
+    if number * PER_PAGE < len(jobs):
+        content += f'<nav><a href="{TEST_PAGE}?page={number + 1}">Next page</a></nav>'
+    return test_answer(db, "Test jobs", content)
+
+
+@route(TEST_PAGE + "/<number:int>")
+def test_job(number):
+    @guarded(None)
+    def show(db):
+        jobs = get(db, "test_jobs", [])
+        if not 1 <= number <= len(jobs):
+            return problem("There is no such test job.", 404)
+        job = jobs[number - 1]
+        return test_answer(db, job["title"], f'<p>{html.escape(job["text"])}</p>')
+    return show()
