@@ -143,12 +143,14 @@ def read_back(archive):
 	return sha, crc, total, last
 
 
-def readme(month, name, csvs, missing, damaged):
+def readme(month, name, csvs, missing, damaged, notes_on_days):
 	notes = ""
 	if missing:
 		notes += "\nThese days were never captured, so they aren't here:\n  " + "\n  ".join(missing) + "\n"
 	if damaged:
 		notes += "\nThe only copies of these days are damaged, so they aren't here:\n  " + "\n  ".join(damaged) + "\n"
+	if notes_on_days:
+		notes += "\nNotes:\n" + "".join(f"  {note}\n" for note in notes_on_days)
 	return f"""SponsorBlock sponsorTimes CSVs for {month}
 
 These are the original files, cut into numbered pieces so that they compress better.
@@ -184,6 +186,7 @@ def main():
 	old_or_new.add_argument("--no-old-archive", action="store_true", help="a new month that was never archived before")
 	parser.add_argument("--extra-day", action="append", default=[], metavar="YYYY-MM-DD", help="a day that only exists as a loose CSV")
 	parser.add_argument("--damaged-day", action="append", default=[], metavar="YYYY-MM-DD", help="a day to leave out because its only copy is damaged")
+	parser.add_argument("--note", action="append", default=[], help="a line for the README, such as a day that was cut short when it was downloaded")
 	parser.add_argument("--resume", action="store_true", help="carry on an interrupted run")
 	parser.add_argument("--min-free-gb", type=float, default=40)
 	args = parser.parse_args()
@@ -259,7 +262,7 @@ def main():
 
 	if not packed:
 		(work / "checksums.sha256").write_text("".join(f"{h.hexdigest()}  {csv}\n" for csv, h in zip(csvs, hashers)))
-		(work / "README.txt").write_text(readme(args.month, name, csvs, missing, sorted(args.damaged_day)))
+		(work / "README.txt").write_text(readme(args.month, name, csvs, missing, sorted(args.damaged_day), args.note))
 		add(archive, work, "*.txt")
 		add(archive, work, "checksums.sha256")
 		(work / "checksums.sha256").unlink()
@@ -293,7 +296,7 @@ def main():
 		os.fsync(f.fileno())
 	archive_sha = sha256_file(archive)
 	archive.rename(final)
-	(out / f"{name}.report.json").write_text(json.dumps({"archive": name, "size": final.stat().st_size, "sha256": archive_sha, "missing_days": missing, "damaged_days": sorted(args.damaged_day), "days": report}, indent="\t"))
+	(out / f"{name}.report.json").write_text(json.dumps({"archive": name, "size": final.stat().st_size, "sha256": archive_sha, "missing_days": missing, "damaged_days": sorted(args.damaged_day), "notes": args.note, "days": report}, indent="\t"))
 	log(f"{sum(sizes) / 1e9:.1f} GB became {final.stat().st_size / 1e9:.2f} GB in {(time.time() - started) / 60:.0f} min. All {len(days)} days match.")
 
 
