@@ -270,8 +270,11 @@ function jobItem(j, settings) {
 		el("h3", {}, recent ? el("span", {className: "tag"}, "New") : null, j.title),
 		el("p", {className: "soft"}, `${site ? site.name : j.site_name} \u00b7 found ${when(j.found)}`),
 		j.mention || (j.line && j.line !== j.title) ? el("p", {}, `${j.mention ? "In the advert: " : ""}\u201c${j.line}\u201d`) : null,
+		j.broken && j.link ? el("p", {className: "soft"}, "This site's job pages are showing an error at the moment. Look for the job by name on the list.") : null,
 		el("div", {className: "row"},
-			el("a", {className: "button main", href: /^https?:/i.test(j.link) ? j.link : j.site, target: "_blank", rel: "noopener noreferrer"}, j.link ? "Open job" : "Open list"),
+			j.broken && j.link ? el("a", {className: "button main", href: j.site, target: "_blank", rel: "noopener noreferrer"}, "Open list") : null,
+			el("a", {className: j.broken && j.link ? "button" : "button main", href: /^https?:/i.test(j.link) ? j.link : j.site, target: "_blank", rel: "noopener noreferrer"},
+				j.link ? "Open job" : "Open list"),
 			mark === "saved" ? el("button", {onclick: () => set(null)}, "Remove from saved") : el("button", {onclick: () => set("saved")}, "Save"),
 			mark === "hidden" ? el("button", {onclick: () => set(null)}, "Move back to Jobs")
 				: mark ? null : el("button", {onclick: () => set("hidden")}, "Not interested")));
@@ -283,6 +286,7 @@ function siteStatus(s, r, words) {
 	if (r.status === "error") return [r.last_ok ? `Couldn't read this site since ${when(r.failing_since)}. It will keep trying.`
 		: "Couldn't read this site yet. It will keep trying.", true];
 	const line = `Checked ${when(r.last_ok)}, ${r.new ? count(r.new, "new job") : "nothing new"}`;
+	if (r.jobs_broken) return [line + ". The site's own job pages are showing an error at the moment, so please look for jobs by name on its list.", true];
 	return r.status === "thin" ? [line + ". The page showed far less than usual, so some jobs may be missing.", true] : [line, false];
 }
 
