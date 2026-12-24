@@ -350,14 +350,14 @@ function drawSettings(settings) {
 			if (await save({keywords: keywords.filter(x => x !== w)})) toast(`Removed ${w}`, () => save({keywords}));
 		}}, "\u00d7"))));
 	if (document.activeElement !== $("email")) $("email").value = settings.send_to || "";
-	if (!document.activeElement?.closest("#times")) {
+	if (!document.activeElement?.closest("#times input")) { // don't disturb someone who is typing a time
 		const times = settings.times || [];
-		$("times").replaceChildren(...times.map((t, i) => el("span", {className: "chip"},
+		$("times").replaceChildren(...times.map(t => el("span", {className: "chip"},
 			el("input", {type: "time", value: t, "aria-label": "Time to check", onblur: e => {
-				if (e.target.value && e.target.value !== t) save({times: times.map((x, k) => k === i ? e.target.value : x)});
+				if (e.target.value && e.target.value !== t) save({times: data.settings.times.map(x => x === t ? e.target.value : x)});
 				else e.target.value = t;
 			}}),
-			times.length > 1 ? el("button", {"aria-label": `Remove ${t}`, onclick: () => save({times: times.filter(x => x !== t)})}, "\u00d7") : null)));
+			times.length > 1 ? el("button", {"aria-label": `Remove ${t}`, onclick: () => save({times: data.settings.times.filter(x => x !== t)})}, "\u00d7") : null)));
 	}
 	const test = data.test, waiting = test && !test.result && data.now - test.at < 600;
 	$("test").disabled = !!waiting || !settings.send_to;
