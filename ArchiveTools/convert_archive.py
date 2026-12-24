@@ -15,6 +15,9 @@ A month that needs a decision (an unknown damaged day, or a CSV that isn't in th
 held and the next one is started. Anything else that goes wrong stops the run. Run the same command
 again to carry on. To stop it between months, create a file called STOP in --work.
 
+Exit codes: 0 all converted, 1 something went wrong and needs looking at, 2 some months are held
+or still to do.
+
 The config file, where every key is optional:
 	{"damaged_days": ["2024-12-01"],   unreadable in the old archive, so take them from --repairs or --loose
 	 "leave_out": ["2024-12-01"],      damaged days that may be left out if there is no good copy
@@ -42,8 +45,11 @@ class Held(Exception):
 	"""This month needs a person to decide something. The others can go on."""
 
 
-def drop_cache(path):
+def drop_cache(path, whole_system):
 	"""So that the next read comes from the disk, not from memory."""
+	if whole_system:
+		if subprocess.run(["sudo", "-n", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"]).returncode != 0:
+			stop("couldn't clear the disk cache, so the check of the copy wouldn't mean anything")
 	with open(path, "rb") as f:
 		os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
 
@@ -115,7 +121,7 @@ def unpack(month, archive, args, config, folder):
 	damaged = extract(archive, good, folder) if good else []
 	if damaged:
 		log(f"{month}: reading these again, in case it was a passing fault: {', '.join(damaged)}")
-		drop_cache(archive)
+		drop_cache(archive, args.drop_caches)
 		damaged = extract(archive, damaged, folder)
 
 	restored, left_out = [], []
@@ -174,7 +180,7 @@ def convert(month, archive, args, config):
 	copying, final = args.dest / f"{name}.copying", args.dest / name
 	log(f"{month}: copying {built.stat().st_size / 1e9:.2f} GB to {args.dest}")
 	copy(built, copying)
-	drop_cache(copying)
+	drop_cache(copying, args.drop_caches)
 	if sha256_file(copying) != report["sha256"]:
 		stop(f"the copy of {name} on {args.dest} doesn't match. It is still called .copying")
 	copy(out / report_name, args.dest / report_name)
@@ -205,6 +211,7 @@ def main():
 	parser.add_argument("--repairs", type=Path, help="folder of good CSVs for damaged days")
 	parser.add_argument("--only", action="append", metavar="YYYY-MM", help="convert only this month (can be repeated)")
 	parser.add_argument("--spare-gb", type=float, default=40)
+	parser.add_argument("--drop-caches", action="store_true", help="clear the whole disk cache before reading a copy back (needs sudo). Use this if --dest is a network drive")
 	parser.add_argument("--same-disk", action="store_true", help="allow --work to be on the same disk as the archives")
 	parser.add_argument("--packer", type=Path, default=Path(__file__).resolve().parent / "pack_month.py", help=argparse.SUPPRESS)
 	args = parser.parse_args()
