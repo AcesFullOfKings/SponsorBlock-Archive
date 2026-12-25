@@ -169,6 +169,8 @@ def convert(month, archive, args, config):
 			temporary.write_text(json.dumps(flags))
 			temporary.rename(plan)
 		command = [sys.executable, args.packer, month, "--source", folder, "--out", out, "--old-archive", archive, *json.loads(plan.read_text())]
+		for clock in args.free_before:
+			command += ["--free-before", clock]
 		if (out / f"{name}.part").exists():
 			command.append("--resume")
 		if subprocess.run([str(c) for c in command]).returncode != 0 or not built.exists():
@@ -210,6 +212,7 @@ def main():
 		parser.add_argument(option, type=Path, required=True)
 	parser.add_argument("--repairs", type=Path, help="folder of good CSVs for damaged days")
 	parser.add_argument("--only", action="append", metavar="YYYY-MM", help="convert only this month (can be repeated)")
+	parser.add_argument("--free-before", action="append", default=[], metavar="HH:MM", help="passed on to pack_month.py")
 	parser.add_argument("--spare-gb", type=float, default=40)
 	parser.add_argument("--drop-caches", action="store_true", help="clear the whole disk cache before reading a copy back (needs sudo). Use this if --dest is a network drive")
 	parser.add_argument("--same-disk", action="store_true", help="allow --work to be on the same disk as the archives")

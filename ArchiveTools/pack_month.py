@@ -27,12 +27,12 @@ import subprocess
 import sys
 import time
 import zlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 MB = 1 << 20
 PIECE = 16 * MB
-BATCH_GROUPS = 32  # groups of pieces held on disk at once: 32 x 31 days x 16 MB = about 16 GB
+BATCH_GROUPS = 16  # groups of pieces held on disk at once: 16 x 31 days x 16 MB = about 8 GB
 CSV_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})_sponsorTimes\.csv")
 LOG = None
 SEVEN_ZIP = shutil.which("7zz") or shutil.which("7z")
@@ -115,6 +115,24 @@ def read_piece(path, offset, length):
 	return data
 
 
+def next_time(clock, now):
+	hour, minute = map(int, clock.split(":"))
+	at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+	return at if at > now else at + timedelta(days=1)
+
+
+def wait_if_due(times, batch_seconds):
+	"""Compressing needs over 3 GB of memory, even while it is paused. So don't start a batch that
+	wouldn't be finished, with 10 minutes in hand, before one of these times. Wait until just after it."""
+	now = datetime.now()
+	due = [at for at in (next_time(clock, now) for clock in times) if (at - now).total_seconds() < batch_seconds * 1.25 + 600]
+	if due:
+		until = max(due) + timedelta(minutes=1)
+		log(f"Waiting until {until:%H:%M}, so that no memory is held when another job starts")
+		while (left := (until - datetime.now()).total_seconds()) > 0:
+			time.sleep(min(left, 60))
+
+
 def add(archive, cwd, *args):
 	subprocess.run([SEVEN_ZIP, "a", "-t7z", "-bd", "-bso0", "-bsp0", "-mx3", "-md512m", "-mqs=off", *args[:-1], str(archive), args[-1]], cwd=cwd, check=True)
 
@@ -188,11 +206,14 @@ def main():
 	parser.add_argument("--damaged-day", action="append", default=[], metavar="YYYY-MM-DD", help="a day to leave out because its only copy is damaged")
 	parser.add_argument("--note", action="append", default=[], help="a line for the README, such as a day that was cut short when it was downloaded")
 	parser.add_argument("--resume", action="store_true", help="carry on an interrupted run")
+	parser.add_argument("--free-before", action="append", default=[], metavar="HH:MM", help="have no compression running at this time of day, because another job needs the memory")
 	parser.add_argument("--min-free-gb", type=float, default=40)
 	args = parser.parse_args()
 
 	if not SEVEN_ZIP:
 		sys.exit("7-Zip isn't installed")
+	if not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", clock) for clock in args.free_before):
+		sys.exit("--free-before should look like 04:30")
 	if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", args.month):
 		sys.exit("The month should look like 2026-11")
 	name = f"sponsorTimes_{args.month}-IL.7z"
@@ -240,7 +261,10 @@ def main():
 			hashers = [sha[csv] for csv in csvs]
 			log(f"Carrying on after piece {group}/{all_groups}")
 
+	batch_seconds = 1800
 	while not packed and group < all_groups:
+		wait_if_due(args.free_before, batch_seconds)
+		batch_started = time.time()
 		end = min(group + BATCH_GROUPS, full_groups if group < full_groups else all_groups)
 		batch = []
 		for i, day in enumerate(days):
@@ -258,6 +282,7 @@ def main():
 		for piece in batch:
 			piece.unlink()
 		group = end
+		batch_seconds = time.time() - batch_started
 		log(f"{group}/{all_groups} pieces of each day packed, archive is {archive.stat().st_size / 1e9:.2f} GB, {(time.time() - started) / 60:.0f} min")
 
 	if not packed:

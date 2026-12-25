@@ -133,6 +133,18 @@ class ArchiveTools(unittest.TestCase):
 		self.assertPacked(self.pack("--resume"))
 		self.assertExtracts(sys.executable, HERE / "extract_interleaved.py", self.new)
 
+	def test_waits_for_another_job(self):
+		"""With a pretend clock: a batch isn't started just before 13:30, and is started well before it."""
+		clock = "import datetime as d; now = [d.datetime(2026, 12, 25, {}, {})]; C = type('C', (d.datetime,), {{'now': classmethod(lambda c: now[0])}}); p.datetime = C; p.time.sleep = lambda s: now.__setitem__(0, now[0] + d.timedelta(seconds=s))"
+		early = self.pack("--free-before", "13:30", "--free-before", "04:30", extra=clock.format(9, 0))
+		self.assertPacked(early)
+		self.assertNotIn("Waiting", early.stdout)
+		self.new.unlink()
+		late = self.pack("--free-before", "13:30", "--free-before", "04:30", extra=clock.format(13, 5))
+		self.assertPacked(late)
+		self.assertIn("Waiting until 13:31", late.stdout)
+		self.assertExtracts(sys.executable, HERE / "extract_interleaved.py", self.new)
+
 	def test_new_month_without_an_old_archive(self):
 		self.assertPacked(self.pack(old=False))
 		self.assertExtracts(sys.executable, HERE / "extract_interleaved.py", self.new)
