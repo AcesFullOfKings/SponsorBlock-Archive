@@ -21,6 +21,8 @@ or still to do.
 The config file, where every key is optional:
 	{"damaged_days": ["2024-12-01"],   unreadable in the old archive, so take them from --repairs or --loose
 	 "leave_out": ["2024-12-01"],      damaged days that may be left out if there is no good copy
+	 "rebuilt": {"2024-07-12": "1.2%"}, damaged days that were partly filled in, and how much. If there is no
+	                                   good copy, --repairs has to hold YYYY-MM-DD_sponsorTimes_REBUILT.csv
 	 "extra_days": ["2025-11-30"],     days that only exist as a loose CSV
 	 "notes": {"2025-05-04": "..."}}   lines for the README
 """
@@ -36,9 +38,10 @@ import zlib
 from pathlib import Path
 
 import pack_month as pack
-from pack_month import CSV_NAME, MB, log, members, sha256_file, stop
+from pack_month import CSV_NAME, MB, REBUILT_NAME, log, members, sha256_file, stop
 
 RESTORED = "{} was damaged in the original archive. It was restored from another copy, which matches the size and CRC32 the archive had recorded."
+REBUILT = "{}: about {} of this file was unreadable in the original archive, and was filled in from the days either side. In that part the view counts are approximate, and the order of the rows may differ."
 
 
 class Held(Exception):
@@ -72,7 +75,7 @@ def clear_csvs(folder, work):
 	if folder.is_symlink() or folder.name != "csvs" or folder.resolve().parent.parent != work.resolve():
 		stop(f"refusing to clear {folder}")
 	for path in folder.iterdir():
-		if path.is_symlink() or not path.is_file() or not CSV_NAME.fullmatch(path.name):
+		if path.is_symlink() or not path.is_file() or not (CSV_NAME.fullmatch(path.name) or REBUILT_NAME.fullmatch(path.name)):
 			stop(f"refusing to clear {folder}, because it holds something unexpected: {path.name}")
 	for path in folder.iterdir():
 		path.unlink()
@@ -124,7 +127,7 @@ def unpack(month, archive, args, config, folder):
 		drop_cache(archive, args.drop_caches)
 		damaged = extract(archive, damaged, folder)
 
-	restored, left_out = [], []
+	restored, rebuilt, left_out = [], [], []
 	for day in sorted(known | set(damaged)):
 		target = folder / f"{day}_sponsorTimes.csv"
 		for candidate in (args.repairs / target.name if args.repairs else None, loose.get(day)):
@@ -134,6 +137,14 @@ def unpack(month, archive, args, config, folder):
 				break
 		else:
 			target.unlink(missing_ok=True)
+			if day in config["rebuilt"]:
+				source = args.repairs / f"{day}_sponsorTimes_REBUILT.csv" if args.repairs else None
+				if not source or not source.is_file():
+					raise Held(f"{day} is to be rebuilt, but its REBUILT file isn't in --repairs yet")
+				if copy(source, folder / source.name)[0] != source.stat().st_size:
+					stop(f"{source} changed while it was being copied")
+				rebuilt.append(day)
+				continue
 			if day not in config["leave_out"]:
 				raise Held(f"{day} is damaged and there is no copy that matches")
 			left_out.append(day)
@@ -143,7 +154,8 @@ def unpack(month, archive, args, config, folder):
 
 	notes = [f"{day}: {text}" for day, text in sorted(config["notes"].items()) if day.startswith(month)]
 	notes += [RESTORED.format(day) for day in restored]
-	flags = {"--damaged-day": left_out, "--extra-day": extra, "--note": notes}
+	notes += [REBUILT.format(day, config["rebuilt"][day]) for day in rebuilt]
+	flags = {"--damaged-day": left_out, "--rebuilt-day": rebuilt, "--extra-day": extra, "--note": notes}
 	return [part for flag, values in flags.items() for value in values for part in (flag, value)]
 
 
@@ -237,7 +249,7 @@ def main():
 	if not args.same_disk and args.work.stat().st_dev in (args.archives.stat().st_dev, args.dest.stat().st_dev):
 		sys.exit("--work is on the same disk as the archives. Is the SSD mounted?")
 
-	config = {"damaged_days": [], "leave_out": [], "extra_days": [], "notes": {}}
+	config = {"damaged_days": [], "leave_out": [], "rebuilt": {}, "extra_days": [], "notes": {}}
 	loaded = json.loads(args.config.read_text())
 	if set(loaded) - set(config):
 		sys.exit(f"unknown keys in {args.config}: {sorted(set(loaded) - set(config))}")

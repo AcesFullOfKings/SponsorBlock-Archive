@@ -10,7 +10,9 @@ side. The previous day's copy of a row is then always inside the compression dic
 
 With --old-archive, the days, sizes and CRC32s in the old archive are what the new one must
 match. It refuses to start if any day is absent from --source, unless that day is named with
---damaged-day. A day that is only a loose CSV has to be named with --extra-day.
+--damaged-day. A day that is only a loose CSV has to be named with --extra-day. A damaged day
+that was partly filled in from other days is named with --rebuilt-day. Its file has to be called
+YYYY-MM-DD_sponsorTimes_REBUILT.csv, and keeps that name in the archive.
 
 The archive is called .part until it has been read back and every day has matched. The source
 CSVs and the old archive are only ever read. Nothing here deletes them.
@@ -34,6 +36,7 @@ MB = 1 << 20
 PIECE = 16 * MB
 BATCH_GROUPS = 16  # groups of pieces held on disk at once: 16 x 31 days x 16 MB = about 8 GB
 CSV_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})_sponsorTimes\.csv")
+REBUILT_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})_sponsorTimes_REBUILT\.csv")
 LOG = None
 SEVEN_ZIP = shutil.which("7zz") or shutil.which("7z")
 
@@ -64,15 +67,21 @@ def members(archive):
 	return found
 
 
-def check_days(month, source, old, extra, damaged):
+def check_days(month, source, old, extra, damaged, rebuilt):
 	"""Work out which CSVs to pack, and refuse if any day is unaccounted for."""
 	files = {}
 	for path in sorted(source.glob(f"{month}-*_sponsorTimes.csv")):
 		if CSV_NAME.fullmatch(path.name):
 			files[path.name[:10]] = path
-	overlap = extra & damaged
+	overlap = (extra & damaged) | (extra & rebuilt) | (damaged & rebuilt)
 	if overlap:
-		stop(f"named as both extra and damaged: {sorted(overlap)}")
+		stop(f"named as more than one of extra, damaged and rebuilt: {sorted(overlap)}")
+	found = {path.name[:10]: path for path in source.glob(f"{month}-*.csv") if REBUILT_NAME.fullmatch(path.name)}
+	if set(found) != rebuilt:
+		stop(f"the REBUILT files in {source} don't fit --rebuilt-day: {sorted(set(found) ^ rebuilt)}")
+	if rebuilt & set(files):
+		stop(f"there is both an original and a rebuilt CSV for {sorted(rebuilt & set(files))}")
+	files.update(found)
 	if old is not None:
 		for name, _, crc in old:
 			if not CSV_NAME.fullmatch(name) or not name.startswith(month) or not crc:
@@ -80,8 +89,8 @@ def check_days(month, source, old, extra, damaged):
 		old_days = {name[:10]: (size, crc) for name, size, crc in old}
 		if len(old_days) != len(old):
 			stop("the old archive holds the same day twice")
-		if damaged - set(old_days):
-			stop(f"--damaged-day isn't in the old archive: {sorted(damaged - set(old_days))}")
+		if (damaged | rebuilt) - set(old_days):
+			stop(f"--damaged-day or --rebuilt-day isn't in the old archive: {sorted((damaged | rebuilt) - set(old_days))}")
 		absent = set(old_days) - set(files) - damaged
 		if absent:
 			stop(f"in the old archive but not in {source}: {sorted(absent)}")
@@ -99,7 +108,7 @@ def check_days(month, source, old, extra, damaged):
 	if not files:
 		stop(f"no CSVs for {month} in {source}")
 	for day, path in files.items():
-		if day in old_days and path.stat().st_size != old_days[day][0]:
+		if day in old_days and day not in rebuilt and path.stat().st_size != old_days[day][0]:
 			stop(f"{path.name} is {path.stat().st_size} bytes, but {old_days[day][0]} in the old archive")
 	return files, old_days
 
@@ -139,9 +148,9 @@ def add(archive, cwd, *args):
 
 def read_back(archive):
 	"""Stream every piece out of the archive: {csv name: (sha256, crc32, size)} and piece counts."""
-	pieces = [(name, size) for name, size, _ in members(archive) if name.endswith("_sponsorTimes.csv")]
+	pieces = [(name, size) for name, size, _ in members(archive) if name.endswith(".csv")]
 	sha, crc, total, last = {}, {}, {}, {}
-	stream = subprocess.Popen([SEVEN_ZIP, "e", "-so", "-bd", "-t7z", str(archive), "*_sponsorTimes.csv"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+	stream = subprocess.Popen([SEVEN_ZIP, "e", "-so", "-bd", "-t7z", str(archive), "*.csv"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 	for name, left in pieces:
 		number, csv = name.split("_", 1)
 		if int(number) != last.get(csv, 0) + 1:
@@ -156,17 +165,20 @@ def read_back(archive):
 			total[csv] = total.get(csv, 0) + len(data)
 			left -= len(data)
 	extra = stream.stdout.read(1)
+	stream.stdout.close()  # so that 7-Zip stops, rather than waiting for ever, if there is more
 	if stream.wait() != 0 or extra:
 		stop("7-Zip reported a problem reading the archive back")
 	return sha, crc, total, last
 
 
-def readme(month, name, csvs, missing, damaged, notes_on_days):
+def readme(month, name, csvs, missing, damaged, rebuilt, notes_on_days):
 	notes = ""
 	if missing:
 		notes += "\nThese days were never captured, so they aren't here:\n  " + "\n  ".join(missing) + "\n"
 	if damaged:
 		notes += "\nThe only copies of these days are damaged, so they aren't here:\n  " + "\n  ".join(damaged) + "\n"
+	if rebuilt:
+		notes += "\nThese days were damaged and have been partly filled in from the days either side. They are\nNOT the original files, so don't treat them as separate data points:\n  " + "\n  ".join(rebuilt) + "\n"
 	if notes_on_days:
 		notes += "\nNotes:\n" + "".join(f"  {note}\n" for note in notes_on_days)
 	return f"""SponsorBlock sponsorTimes CSVs for {month}
@@ -204,6 +216,7 @@ def main():
 	old_or_new.add_argument("--no-old-archive", action="store_true", help="a new month that was never archived before")
 	parser.add_argument("--extra-day", action="append", default=[], metavar="YYYY-MM-DD", help="a day that only exists as a loose CSV")
 	parser.add_argument("--damaged-day", action="append", default=[], metavar="YYYY-MM-DD", help="a day to leave out because its only copy is damaged")
+	parser.add_argument("--rebuilt-day", action="append", default=[], metavar="YYYY-MM-DD", help="a damaged day that was partly filled in from other days")
 	parser.add_argument("--note", action="append", default=[], help="a line for the README, such as a day that was cut short when it was downloaded")
 	parser.add_argument("--resume", action="store_true", help="carry on an interrupted run")
 	parser.add_argument("--free-before", action="append", default=[], metavar="HH:MM", help="have no compression running at this time of day, because another job needs the memory")
@@ -229,7 +242,7 @@ def main():
 		stop(f"{work} already exists. Move it away first.")
 
 	old = members(args.old_archive) if args.old_archive else None
-	files, old_days = check_days(args.month, args.source, old, set(args.extra_day), set(args.damaged_day))
+	files, old_days = check_days(args.month, args.source, old, set(args.extra_day), set(args.damaged_day), set(args.rebuilt_day))
 	days = sorted(files)
 	csvs = [files[d].name for d in days]
 	sizes = [files[d].stat().st_size for d in days]
@@ -278,7 +291,7 @@ def main():
 				piece.write_bytes(data)
 				batch.append(piece)
 		# one solid block per group, so each block starts with a fresh day and holds all its near-copies
-		add(archive, work, f"-ms={len(days)}f" if end <= full_groups else "-ms=on", "*_sponsorTimes.csv")
+		add(archive, work, f"-ms={len(days)}f" if end <= full_groups else "-ms=on", "*_sponsorTimes*.csv")
 		for piece in batch:
 			piece.unlink()
 		group = end
@@ -287,7 +300,7 @@ def main():
 
 	if not packed:
 		(work / "checksums.sha256").write_text("".join(f"{h.hexdigest()}  {csv}\n" for csv, h in zip(csvs, hashers)))
-		(work / "README.txt").write_text(readme(args.month, name, csvs, missing, sorted(args.damaged_day), args.note))
+		(work / "README.txt").write_text(readme(args.month, name, csvs, missing, sorted(args.damaged_day), sorted(args.rebuilt_day), args.note))
 		add(archive, work, "*.txt")
 		add(archive, work, "checksums.sha256")
 		(work / "checksums.sha256").unlink()
@@ -305,7 +318,7 @@ def main():
 	for day, csv, size in zip(days, csvs, sizes):
 		digest = sha[csv].hexdigest() if csv in sha else None
 		ok = digest is not None and total[csv] == size and stored.get(csv) == digest
-		if day in old_days:
+		if day in old_days and day not in args.rebuilt_day:
 			# independent of anything this run read: the CRC32 that was stored when the old archive was made
 			against = "old archive CRC32"
 			ok = ok and f"{crc[csv]:08X}" == old_days[day][1]
@@ -321,7 +334,7 @@ def main():
 		os.fsync(f.fileno())
 	archive_sha = sha256_file(archive)
 	archive.rename(final)
-	(out / f"{name}.report.json").write_text(json.dumps({"archive": name, "size": final.stat().st_size, "sha256": archive_sha, "missing_days": missing, "damaged_days": sorted(args.damaged_day), "notes": args.note, "days": report}, indent="\t"))
+	(out / f"{name}.report.json").write_text(json.dumps({"archive": name, "size": final.stat().st_size, "sha256": archive_sha, "missing_days": missing, "damaged_days": sorted(args.damaged_day), "rebuilt_days": sorted(args.rebuilt_day), "notes": args.note, "days": report}, indent="\t"))
 	log(f"{sum(sizes) / 1e9:.1f} GB became {final.stat().st_size / 1e9:.2f} GB in {(time.time() - started) / 60:.0f} min. All {len(days)} days match.")
 
 

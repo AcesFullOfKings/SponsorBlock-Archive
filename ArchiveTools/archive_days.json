@@ -91,7 +91,16 @@
 		"2025-10-12",
 		"2025-10-14"
 	],
-	"leave_out": [],
+	"leave_out": [
+		"2024-07-18",
+		"2024-09-12",
+		"2024-09-20",
+		"2024-12-08",
+		"2024-12-09",
+		"2024-12-10",
+		"2024-12-11",
+		"2024-12-17"
+	],
 	"extra_days": [
 		"2025-10-28",
 		"2025-10-29",
@@ -109,5 +118,12 @@
 		"2020-08-19": "the database this came from is identical to the one for 2020-08-18, so it probably isn't a real snapshot of this day.",
 		"2020-10-11": "the database this came from is identical to the one for 2020-08-31, so it probably isn't a real snapshot of this day.",
 		"2020-12-23": "the database this came from is identical to the one for 2020-12-22, so it probably isn't a real snapshot of this day."
+	},
+	"rebuilt": {
+		"2024-07-12": "1.2%",
+		"2024-07-25": "0.5%",
+		"2024-09-22": "3.8%",
+		"2024-11-09": "12.3%",
+		"2024-12-16": "16.7%"
 	}
 }

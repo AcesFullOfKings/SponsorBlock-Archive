@@ -139,6 +139,29 @@ class ConvertArchive(unittest.TestCase):
 		self.assertConverted("2025-11", ["2025-11-01", "2025-11-03"])
 		self.assertIn("damaged, so they aren't here:\n  2025-11-02", self.readme("2025-11"))
 
+	def test_rebuilt_day_is_labelled(self):
+		self.damage("2025-11-02")
+		self.config = {"damaged_days": ["2025-11-02"], "rebuilt": {"2025-11-02": "1.2%"}}
+		self.assertIn("REBUILT file isn't in --repairs yet", self.convert("--only", "2025-11").stdout)
+		name = "2025-11-02_sponsorTimes_REBUILT.csv"
+		text = self.csvs["2025-11-02"][:-5000] + b"filled in\n"
+		(self.dir / "repairs" / name).write_bytes(text)
+		result = self.convert("--only", "2025-11")
+		self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+		final = self.dir / "dest/sponsorTimes_2025-11-IL.7z"
+		for command in ([sys.executable, HERE / "extract_interleaved.py"], ["bash", HERE / "extract_interleaved.sh"]):
+			self.assertEqual(run(*command, final, "2025-11-02").returncode, 0)
+			self.assertEqual({p.name: p.read_bytes() for p in final.with_suffix("").iterdir()}, {name: text})
+			shutil.rmtree(final.with_suffix(""))
+		readme = self.readme("2025-11")
+		self.assertIn("NOT the original files, so don't treat them as separate data points:\n  2025-11-02", readme)
+		self.assertIn("2025-11-02: about 1.2% of this file", readme)
+		self.assertNotIn("aren't here", readme.split("2025-11-02")[0].split("30\n")[-1])
+		report = json.loads(Path(f"{final}.report.json").read_text())
+		self.assertEqual(report["rebuilt_days"], ["2025-11-02"])
+		self.assertEqual(report["days"]["2025-11-02"]["checked_against"], "second read of the source CSV")
+		self.assertEqual(list((self.dir / "work").rglob("*.csv")), [])
+
 	def test_bad_copy_on_the_nas_stops_everything(self):
 		patched = f"import sys; sys.path.insert(0, {str(HERE)!r}); import convert_archive as c; c.sha256_file = lambda p: 'wrong'; c.main()"
 		result = self.convert(script=["-c", patched])
