@@ -15,13 +15,21 @@ import json
 import logging
 import logging.handlers
 import mimetypes
+import threading
 from datetime import datetime
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 from config import ARCHIVE_PATH, DAILY_FILES_DIR, MONTHLY_ARCHIVES_DIR, PUBLIC_FILES_DIR, AUTH_TOKEN, PORT, HELPER_FUNCTIONS_PATH
 
 CHUNK_SIZE = 64 * 1024  # 64KB
+
+# A connection that sends or receives nothing for this long is dropped, so one
+# silent client (such as a port scanner) can't hold a slot forever.
+SOCKET_TIMEOUT = 30  # seconds
+
+# Most connections served at once; past this, new ones get a 503 straight away.
+MAX_CONNECTIONS = 10
 
 # ---------------------------------------------------------------------------
 # Logging setup
@@ -147,6 +155,11 @@ def get_public_files():
 
 class FileServerHandler(BaseHTTPRequestHandler):
 
+    # Applied to the connection's socket: every read or write must make
+    # progress within this many seconds. Large downloads are fine as long as
+    # data keeps moving.
+    timeout = SOCKET_TIMEOUT
+
     def check_auth(self):
         """Return True if the request has a valid auth token."""
         auth_header = self.headers.get("Authorization", "")
@@ -268,10 +281,54 @@ class FileServerHandler(BaseHTTPRequestHandler):
         logger.info("%s - %s", self.address_string(), format % args)
 
 
+BUSY_RESPONSE = (
+    b"HTTP/1.1 503 Service Unavailable\r\n"
+    b"Content-Type: application/json\r\n"
+    b"Content-Length: 37\r\n"
+    b"Connection: close\r\n"
+    b"\r\n"
+    b'{"error": "Server busy, try again."}\n'
+)
+
+
+class LimitedThreadingHTTPServer(ThreadingHTTPServer):
+    """Handles each connection in its own thread, up to MAX_CONNECTIONS at once."""
+
+    daemon_threads = True
+
+    def __init__(self, *args, max_connections=MAX_CONNECTIONS, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._slots = threading.BoundedSemaphore(max_connections)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            logger.warning("%s - rejected 503, %d connections already open",
+                           client_address[0], MAX_CONNECTIONS)
+            try:
+                request.settimeout(5)
+                request.sendall(BUSY_RESPONSE)
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def run():
     server_address = ('', PORT)
-    httpd = HTTPServer(server_address, FileServerHandler)
-    logger.info("Server starting - port=%d archive=%s", PORT, ARCHIVE_PATH)
+    httpd = LimitedThreadingHTTPServer(server_address, FileServerHandler)
+    logger.info("Server starting - port=%d archive=%s timeout=%ds max_connections=%d",
+                PORT, ARCHIVE_PATH, SOCKET_TIMEOUT, MAX_CONNECTIONS)
     print(f"SponsorBlock Archive File Server")
     print(f"Serving files from: {ARCHIVE_PATH}")
     print(f"Listening on port {PORT}")
