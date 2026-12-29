@@ -1,0 +1,13 @@
+secrets.py
+*.db
+*.db-*
+*.db.*
+*.log
+temp/
+DiscordChatExporter/
+backup-*/
+__pycache__/
+.scraper.lock
+
+# config.py here holds no secrets (the root .gitignore ignores config.py)
+!config.py
